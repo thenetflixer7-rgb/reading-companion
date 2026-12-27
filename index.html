@@ -141,7 +141,8 @@ th { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: u
       <h2>One-time setup</h2>
       <p class="muted small">Paste your Azure Speech key so the app can listen and grade. It is kept on this phone only.</p>
       <label class="f" for="keyInput">Key 1<input class="field" id="keyInput" type="password" autocomplete="off" autocapitalize="none" spellcheck="false"></label>
-      <label class="f" for="regionInput">Region<input class="field" id="regionInput" type="text" value="eastus" autocapitalize="none" spellcheck="false"></label>
+      <label class="f" for="regionInput" id="regionRow" hidden>Region<input class="field" id="regionInput" type="text" value="eastus" autocapitalize="none" spellcheck="false"></label>
+      <button class="chip" id="regionShow" type="button" style="align-self:flex-start">My Azure resource isn't in East US</button>
       <button class="btn" id="keySave" type="button">Save</button>
     </div>
   </section>
@@ -384,9 +385,10 @@ th { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: u
     });
   }
   $("bookBtn").addEventListener("click", () => { if (!sess) bookSheet(); });
+  $("regionShow").addEventListener("click", () => { $("regionRow").hidden = false; $("regionShow").hidden = true; $("regionInput").focus(); });
   $("keySave").addEventListener("click", () => {
     const k = $("keyInput").value.trim(), r = $("regionInput").value.trim().toLowerCase().replace(/\s+/g, "");
-    if (k.length < 20 || !r) { toast("Paste the full Key 1 and the region, for example eastus."); return; }
+    if (k.length < 20 || !r) { toast("Paste the full Key 1 from Azure."); return; }
     S.key = k; S.region = r; persist(); $("keyInput").value = ""; $("setup").hidden = true; render(); toast("Saved. Tap the button and read out loud.");
   });
 
