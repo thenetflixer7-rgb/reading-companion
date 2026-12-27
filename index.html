@@ -1,0 +1,381 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Reading companion</title>
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Reading">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="theme-color" content="#F2F4F9" media="(prefers-color-scheme: light)">
+<meta name="theme-color" content="#0F1422" media="(prefers-color-scheme: dark)">
+<link rel="apple-touch-icon" href="icon.png">
+<link rel="icon" href="icon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500;12..96,700&family=Inter:wght@400;500;600&family=Newsreader:ital,opsz,wght@0,6..72,500;1,6..72,400&display=swap">
+<style>
+/* One narrow column like a book page. A small record button owns the first screen.
+   Highlighter yellow marks the words that need work. */
+:root {
+  --bg: #F2F4F9; --surface: #FFFFFF; --ink: #141B2D; --muted: #5A6479; --line: #DCE1EC;
+  --accent: #E0402C; --accent-ink: #FFFFFF; --mark: #F7DC62; --mark-ink: #1D1A08; --soft: #E7EBF3;
+  --warn: #B45309; --good: #15803D;
+  --font-display: "Bricolage Grotesque", "Avenir Next", "Segoe UI", system-ui, sans-serif;
+  --font-body: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  --font-word: "Newsreader", "Iowan Old Style", Georgia, serif;
+}
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #0F1422; --surface: #182033; --ink: #EEF1F7; --muted: #9AA5BA; --line: #2A334B;
+    --accent: #FF6652; --accent-ink: #1A0B08; --soft: #212B42; --warn: #FBBF24; --good: #4ADE80; color-scheme: dark; }
+}
+* { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body { margin: 0; background: var(--bg); color: var(--ink); font-family: var(--font-body); font-size: 16px; line-height: 1.5; }
+[hidden] { display: none !important; }
+button, input { font: inherit; color: inherit; }
+button { cursor: pointer; -webkit-tap-highlight-color: transparent; }
+:focus-visible { outline: 3px solid var(--ink); outline-offset: 3px; border-radius: 6px; }
+.app { max-width: 460px; margin: 0 auto; padding: calc(20px + env(safe-area-inset-top, 0px)) max(16px, env(safe-area-inset-right, 0px)) 120px max(16px, env(safe-area-inset-left, 0px)); }
+.view { display: flex; flex-direction: column; gap: 24px; }
+h1 { font-family: var(--font-display); font-weight: 700; font-size: 28px; line-height: 1.15; margin: 0; }
+h2 { font-family: var(--font-display); font-weight: 700; font-size: 18px; margin: 0; }
+p { margin: 0; }
+.label { font-size: 12px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.muted { color: var(--muted); } .small { font-size: 14px; }
+.book { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; justify-content: center; background: none; border: 0; padding: 6px 10px; align-self: center; text-align: center; }
+.book b { font-family: var(--font-display); font-size: 20px; }
+.book span { color: var(--muted); font-size: 14px; }
+.book u { text-decoration: none; font-size: 13px; color: var(--muted); border-bottom: 1px solid var(--line); }
+.stage { display: flex; flex-direction: column; align-items: center; gap: 14px; }
+.rec { width: 104px; height: 104px; border-radius: 50%; border: 3px solid var(--line); background: var(--surface); display: grid; place-items: center; padding: 0; position: relative; }
+.rec i { display: block; width: 72px; height: 72px; border-radius: 50%; background: var(--accent); transition: all .25s ease; }
+.rec[aria-pressed="true"] { border-color: var(--accent); }
+.rec[aria-pressed="true"] i { width: 34px; height: 34px; border-radius: 9px; }
+.rec[aria-pressed="true"]::after { content: ""; position: absolute; inset: -3px; border-radius: 50%; border: 3px solid var(--accent); animation: pulse 2s ease-out infinite; }
+@keyframes pulse { from { transform: scale(1); opacity: .7; } to { transform: scale(1.22); opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .rec[aria-pressed="true"]::after { animation: none; opacity: 0; } .rec i { transition: none; } }
+.timer { font-family: var(--font-display); font-weight: 700; font-size: 44px; line-height: 1; font-variant-numeric: tabular-nums; }
+.status, .today { color: var(--muted); text-align: center; }
+.today { font-size: 14px; } .today b { color: var(--ink); font-weight: 600; }
+.live { background: var(--surface); border: 1px solid var(--line); border-radius: 18px; padding: 16px 18px; font-family: var(--font-word); font-size: 19px; line-height: 1.6; min-height: 96px; max-height: 40vh; overflow-y: auto; }
+.live .ok { color: var(--ink); }
+.live .mid { text-decoration: underline; text-decoration-color: var(--warn); text-decoration-thickness: 2px; text-underline-offset: 4px; }
+.live .bad { background: var(--mark); color: var(--mark-ink); border-radius: 3px; padding: 0 3px; }
+.live .part { color: var(--muted); }
+.card { background: var(--surface); border: 1px solid var(--line); border-radius: 18px; padding: 20px; display: flex; flex-direction: column; gap: 14px; }
+.field { width: 100%; height: 52px; padding: 0 16px; border-radius: 14px; border: 1.5px solid var(--line); background: var(--surface); font-size: 17px; }
+.btn { height: 52px; padding: 0 20px; border-radius: 14px; border: 0; font-weight: 600; background: var(--ink); color: var(--bg); }
+.btn.ghost { background: var(--soft); color: var(--ink); }
+.btn:disabled { opacity: .5; }
+.row { display: flex; gap: 8px; flex-wrap: wrap; } .row .btn { flex: 1; }
+label.f { display: flex; flex-direction: column; gap: 6px; font-size: 14px; color: var(--muted); }
+.word { font-family: var(--font-word); font-weight: 500; font-size: 36px; line-height: 1.15; color: var(--mark-ink); background: var(--mark); padding: 0 8px; border-radius: 4px; align-self: flex-start; overflow-wrap: anywhere; }
+.score { font-family: var(--font-display); font-weight: 700; font-size: 64px; line-height: 1; font-variant-numeric: tabular-nums; }
+.score small { font-family: var(--font-body); font-size: 16px; font-weight: 500; color: var(--muted); }
+.tiles { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.tile { background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 12px; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.tile strong { font-family: var(--font-display); font-size: 30px; line-height: 1.1; font-variant-numeric: tabular-nums; }
+.tile small { font-size: 12px; color: var(--muted); line-height: 1.35; }
+.sheet .tile { background: var(--bg); }
+.wlist { display: flex; flex-direction: column; gap: 8px; }
+.wrow { display: flex; align-items: baseline; gap: 10px; width: 100%; text-align: left; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 14px 16px; }
+.wrow b { font-family: var(--font-word); font-weight: 500; font-size: 21px; overflow-wrap: anywhere; min-width: 0; }
+.wrow em { margin-left: auto; font-style: normal; font-variant-numeric: tabular-nums; font-weight: 600; }
+.lo { color: var(--accent); } .md { color: var(--warn); } .hi { color: var(--good); }
+.chips { display: flex; flex-wrap: wrap; gap: 8px; }
+.chip { height: 40px; padding: 0 14px; border-radius: 20px; border: 1.5px solid var(--line); background: var(--surface); font-weight: 600; font-size: 14px; }
+.empty { border: 1.5px dashed var(--line); border-radius: 18px; padding: 24px 20px; color: var(--muted); text-align: center; }
+.bars { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 6px; align-items: end; height: 140px; }
+.bar { display: flex; flex-direction: column; justify-content: flex-end; align-items: center; gap: 4px; height: 100%; min-width: 0; }
+.bar span { font-size: 11px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.bar div { width: 100%; border-radius: 6px 6px 2px 2px; background: var(--line); min-height: 3px; }
+.bar.now div { background: var(--accent); } .bar.now span { color: var(--ink); font-weight: 600; }
+.block { display: flex; flex-direction: column; gap: 12px; }
+.tablewrap { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; font-size: 14px; font-variant-numeric: tabular-nums; }
+th, td { text-align: right; padding: 9px 6px; border-bottom: 1px solid var(--line); white-space: nowrap; }
+th:first-child, td:first-child { text-align: left; padding-left: 0; }
+th { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+.tabs { position: fixed; left: 0; right: 0; bottom: 0; z-index: 20; background: var(--surface); border-top: 1px solid var(--line); padding-bottom: env(safe-area-inset-bottom, 0px); }
+.tabs div { max-width: 460px; margin: 0 auto; display: grid; grid-template-columns: repeat(3, 1fr); }
+.tabs button { height: 60px; background: none; border: 0; font-weight: 600; color: var(--muted); position: relative; }
+.tabs button[aria-current="page"] { color: var(--ink); }
+.tabs button[aria-current="page"]::before { content: ""; position: absolute; top: -1px; left: 28%; right: 28%; height: 3px; border-radius: 0 0 3px 3px; background: var(--accent); }
+.scrim { position: fixed; inset: 0; z-index: 30; background: rgba(8, 12, 22, .55); display: flex; align-items: flex-end; justify-content: center; }
+.sheet { width: 100%; max-width: 460px; max-height: 92vh; overflow-y: auto; background: var(--surface); border-radius: 22px 22px 0 0; padding: 24px 20px calc(24px + env(safe-area-inset-bottom, 0px)); display: flex; flex-direction: column; gap: 16px; }
+.toast { position: fixed; left: 16px; right: 16px; bottom: calc(76px + env(safe-area-inset-bottom, 0px)); z-index: 40; margin: 0 auto; max-width: 420px; background: var(--ink); color: var(--bg); border-radius: 16px; padding: 12px 16px; font-size: 14px; text-align: center; }
+</style>
+</head>
+<body>
+<div class="app">
+  <section class="view" id="view-read">
+    <button class="book" id="bookBtn" type="button" aria-label="Change book"></button>
+    <div class="stage">
+      <button class="rec" id="recBtn" type="button" aria-pressed="false" aria-label="Start reading"><i></i></button>
+      <div class="timer" id="timer">00:00</div>
+      <div class="status" id="status">Tap the button, then read out loud.</div>
+      <div class="today" id="today"></div>
+      <div class="today" id="goal"></div>
+    </div>
+    <div class="live" id="live" hidden aria-live="off"></div>
+    <div class="card" id="setup" hidden>
+      <h2>One-time setup</h2>
+      <p class="muted small">Paste your Azure Speech key so the app can listen and grade. It is kept on this phone only.</p>
+      <label class="f" for="keyInput">Key 1<input class="field" id="keyInput" type="password" autocomplete="off" autocapitalize="none" spellcheck="false"></label>
+      <label class="f" for="regionInput">Region<input class="field" id="regionInput" type="text" value="eastus" autocapitalize="none" spellcheck="false"></label>
+      <button class="btn" id="keySave" type="button">Save</button>
+    </div>
+  </section>
+  <section class="view" id="view-words" hidden><h1>Words to practise</h1><div id="wordsBody" class="view"></div></section>
+  <section class="view" id="view-progress" hidden><h1>Your progress</h1><div id="progressBody" class="view"></div></section>
+</div>
+<nav class="tabs" aria-label="Sections"><div>
+  <button type="button" data-tab="read" aria-current="page">Read</button>
+  <button type="button" data-tab="words">Words</button>
+  <button type="button" data-tab="progress">Progress</button>
+</div></nav>
+<div class="scrim" id="scrim" hidden><div class="sheet" id="sheet" role="dialog" aria-modal="true"></div></div>
+<div class="toast" id="toast" role="status" hidden></div>
+
+<script src="https://cdn.jsdelivr.net/npm/microsoft-cognitiveservices-speech-sdk@1.40.0/distrib/browser/microsoft.cognitiveservices.speech.sdk.bundle-min.js"></script>
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const el = (tag, cls, text) => { const n = document.createElement(tag); if (cls) n.className = cls; if (text != null) n.textContent = text; return n; };
+  const KEY = "reading-companion.standalone.v1";
+  const DAY = 86400000, MIN_SECONDS = 20;
+
+  /* ---------- state, kept on this device ---------- */
+  const S = Object.assign({ key: "", region: "eastus", book: "Atomic Habits", page: 15, total: 264, deadline: "2027-01-27", sessions: [], words: {} }, (() => { try { return JSON.parse(localStorage.getItem(KEY)) || {}; } catch (e) { return {}; } })());
+  const persist = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { toast("Couldn't save on this phone."); } };
+
+  const pad = (n) => String(n).padStart(2, "0");
+  const dayKey = (t) => { const d = new Date(t); return d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate()); };
+  const weekStart = (t) => { const d = new Date(t); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() - ((d.getDay() + 6) % 7)); return d.getTime(); };
+  const fmtClock = (sec) => { const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60; return (h ? h + ":" + pad(m) : pad(m)) + ":" + pad(s); };
+  const mins = (l) => Math.round(l.reduce((a, s) => a + (s.seconds || 0), 0) / 60);
+  const band = (n) => (n >= 80 ? "hi" : n >= 60 ? "md" : "lo");
+  const verdict = (n) => (n >= 90 ? "Very clear. Close to a native speaker." : n >= 80 ? "Clear and easy to follow." : n >= 60 ? "Understandable, with sounds to work on." : "Hard to follow in places. Slow down and practise the marked words.");
+  const norm = (w) => String(w).toLowerCase().replace(/[^a-z'\-]/g, "");
+  function streak() {
+    const days = new Set(S.sessions.map((s) => dayKey(s.t))); let t = Date.now(), n = 0;
+    if (!days.has(dayKey(t))) t -= DAY;
+    while (days.has(dayKey(t))) { n++; t -= DAY; }
+    return n;
+  }
+  let toastTimer;
+  function toast(m) { const t = $("toast"); t.textContent = m; t.hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(() => { t.hidden = true; }, 4000); }
+  let onDismiss = null;
+  function openSheet(build, dismiss) { const s = $("sheet"); s.replaceChildren(); build(s); onDismiss = dismiss || null; $("scrim").hidden = false; }
+  function closeSheet(dismissed) { if ($("scrim").hidden) return; $("scrim").hidden = true; const cb = onDismiss; onDismiss = null; if (dismissed && cb) cb(); }
+  $("scrim").addEventListener("click", (e) => { if (e.target === $("scrim")) closeSheet(true); });
+
+  function say(text, rate) {
+    try { speechSynthesis.cancel(); const u = new SpeechSynthesisUtterance(text); u.lang = "en-US"; u.rate = rate || 1; speechSynthesis.speak(u); } catch (e) { toast("Sound isn't available here."); }
+  }
+
+  /* ---------- Azure pronunciation assessment ---------- */
+  const SDK = () => window.SpeechSDK;
+  function makeRecognizer(referenceText) {
+    const sdk = SDK();
+    const cfg = sdk.SpeechConfig.fromSubscription(S.key, S.region);
+    cfg.speechRecognitionLanguage = "en-US";
+    const rec = new sdk.SpeechRecognizer(cfg, sdk.AudioConfig.fromDefaultMicrophoneInput());
+    const pa = new sdk.PronunciationAssessmentConfig(referenceText || "", sdk.PronunciationAssessmentGradingSystem.HundredMark, sdk.PronunciationAssessmentGranularity.Word, false);
+    try { if (typeof pa.enableProsodyAssessment === "function") pa.enableProsodyAssessment(); else pa.enableProsodyAssessment = true; } catch (e) {}
+    pa.applyTo(rec);
+    return rec;
+  }
+  function parse(result) {
+    try {
+      const j = JSON.parse(result.properties.getProperty(SDK().PropertyId.SpeechServiceResponse_JsonResult));
+      const n = j.NBest && j.NBest[0]; if (!n) return null;
+      return { pa: n.PronunciationAssessment || {}, words: n.Words || [], dur: Number(j.Duration) || 0 };
+    } catch (e) { return null; }
+  }
+  const cancelMessage = (e) => { const d = String((e && e.errorDetails) || ""); return /401|403|auth|subscription|key/i.test(d) ? "Azure refused the key. Check the key and region in setup." : /quota|429/i.test(d) ? "Your free Azure allowance is used up for now." : /microphone|permission|NotAllowed/i.test(d) ? "The microphone is blocked. Allow it in Safari's settings for this site." : "Listening stopped. " + d.slice(0, 120); };
+
+  /* ---------- reading session ---------- */
+  let sess = null, tick = null, wake = null;
+  function addWordStat(w, acc) {
+    const id = norm(w); if (id.length < 4) return;
+    const r = S.words[id] || (S.words[id] = { word: id, tries: 0, worst: 100, best: 0, last: 0, t: Date.now() });
+    r.tries++; r.last = Math.round(acc); r.worst = Math.min(r.worst, r.last); r.best = Math.max(r.best, r.last); r.t = Date.now();
+  }
+  function start() {
+    if (!SDK()) { toast("The speech engine didn't load. Check your connection and reopen the app."); return; }
+    if (!S.key) { $("setup").hidden = false; $("keyInput").focus(); return; }
+    let rec;
+    try { rec = makeRecognizer(""); } catch (e) { toast("Couldn't start listening. Check the key and region."); return; }
+    sess = { t: Date.now(), rec, n: 0, accSum: 0, flu: 0, pro: 0, proN: 0, pron: 0, dur: 0, low: [] };
+    const live = $("live"); live.replaceChildren(); live.hidden = false;
+    const part = el("span", "part"); live.append(part);
+    rec.recognizing = (s, e) => { part.textContent = " " + e.result.text; live.scrollTop = live.scrollHeight; };
+    rec.recognized = (s, e) => {
+      part.textContent = "";
+      const r = parse(e.result); if (!r || !r.words.length || !sess) return;
+      for (const w of r.words) {
+        const a = Number(w.PronunciationAssessment && w.PronunciationAssessment.AccuracyScore);
+        if (!isFinite(a)) continue;
+        sess.n++; sess.accSum += a;
+        const sp = el("span", a >= 80 ? "ok" : a >= 60 ? "mid" : "bad", w.Word + " "); live.insertBefore(sp, part);
+        if (a < 60) { sess.low.push({ w: w.Word, a }); addWordStat(w.Word, a); }
+      }
+      const k = r.words.length;
+      sess.flu += (Number(r.pa.FluencyScore) || 0) * k; sess.pron += (Number(r.pa.PronScore) || 0) * k;
+      if (isFinite(Number(r.pa.ProsodyScore))) { sess.pro += Number(r.pa.ProsodyScore) * k; sess.proN += k; }
+      sess.dur += r.dur;
+      live.scrollTop = live.scrollHeight;
+    };
+    rec.canceled = (s, e) => { if (sess && e.errorDetails) { toast(cancelMessage(e)); stop(true); } };
+    rec.startContinuousRecognitionAsync(() => { render(); }, (err) => { toast(cancelMessage({ errorDetails: String(err) })); stop(true); });
+    tick = setInterval(renderTimer, 500);
+    try { if (navigator.wakeLock) navigator.wakeLock.request("screen").then((l) => { wake = l; }).catch(() => {}); } catch (e) {}
+    render();
+  }
+  function stop(failed) {
+    const s = sess; if (!s) return; sess = null;
+    clearInterval(tick); try { if (wake) wake.release(); } catch (e) {} wake = null;
+    const done = () => { try { s.rec.close(); } catch (e) {} if (!failed) finish(s); };
+    try { s.rec.stopContinuousRecognitionAsync(done, done); } catch (e) { done(); }
+    render();
+  }
+  function finish(s) {
+    const seconds = Math.round((Date.now() - s.t) / 1000);
+    if (seconds < MIN_SECONDS || s.n < 10) { toast("Too short to grade. Read for at least " + MIN_SECONDS + " seconds."); persist(); return; }
+    const r = { t: s.t, seconds, book: S.book, words: s.n, acc: Math.round(s.accSum / s.n), flu: Math.round(s.flu / s.n), pron: Math.round(s.pron / s.n),
+      pro: s.proN ? Math.round(s.pro / s.proN) : null, wpm: s.dur ? Math.round(s.n / (s.dur / 600000000)) : Math.round(s.n / (seconds / 60)) };
+    const seen = new Set(), low = s.low.sort((a, b) => a.a - b.a).filter((x) => { const k = norm(x.w); if (k.length < 4 || seen.has(k)) return false; seen.add(k); return true; }).slice(0, 6);
+    let saved = false;
+    const save = (page) => {
+      if (saved) return; saved = true;
+      if (page > 0) { r.page = page; r.pagesRead = page > S.page ? page - S.page : 0; S.page = page; }
+      S.sessions.push(r); persist(); closeSheet(false); $("live").hidden = true; render();
+      const n = streak(); toast("Saved. " + (n > 1 ? n + " days in a row." : "Day one of your streak."));
+    };
+    openSheet((sh) => {
+      sh.append(el("div", "label", S.sessions.length ? "Your grade" : "Your benchmark"));
+      const big = el("div", "score " + band(r.pron), String(r.pron)); big.append(el("small", null, " / 100 pronunciation")); sh.append(big, el("p", null, verdict(r.pron)));
+      const tiles = el("div", "tiles");
+      const tile = (l, v, sub) => { const t = el("div", "tile"); t.append(el("small", null, l), el("strong", null, String(v)), el("small", null, sub)); return t; };
+      tiles.append(tile("Accuracy", r.acc, "sounds said right"), tile("Fluency", r.flu, "smooth, few stalls"), r.pro != null ? tile("Rhythm", r.pro, "stress and melody") : tile("Pace", r.wpm, "words a minute"));
+      sh.append(tiles);
+      if (r.pro != null) sh.append(el("p", "muted small", "Pace: " + r.wpm + " words a minute. Fluent adults read aloud at roughly 150 to 180."));
+      if (low.length) { sh.append(el("p", "small", "Added to your practice list: " + low.map((x) => x.w.toLowerCase()).join(", ") + ".")); }
+      const lab = el("label", "f", "What page are you on now?");
+      const inp = el("input", "field"); inp.id = "finishPage"; inp.type = "number"; inp.inputMode = "numeric"; inp.min = "1"; inp.max = "5000"; inp.value = String(S.page || ""); lab.append(inp);
+      const b = el("button", "btn", "Save"); b.type = "button"; b.addEventListener("click", () => save(Math.min(5000, Math.max(0, parseInt(inp.value, 10) || 0))));
+      sh.append(lab, b);
+    }, () => save(0));
+  }
+  $("recBtn").addEventListener("click", () => { if (sess) stop(false); else start(); });
+
+  /* ---------- practise one word ---------- */
+  function practise(id) {
+    const w = S.words[id]; if (!w) return;
+    openSheet((sh) => {
+      sh.append(el("div", "label", "Practice"), el("span", "word", w.word));
+      const chips = el("div", "chips");
+      const h = el("button", "chip", "Hear it"); h.type = "button"; h.addEventListener("click", () => say(w.word, 0.95));
+      const sl = el("button", "chip", "Slowly"); sl.type = "button"; sl.addEventListener("click", () => say(w.word, 0.6));
+      chips.append(h, sl);
+      const out = el("p", null, w.tries ? "Last score " + w.last + ". Best " + w.best + "." : "");
+      const go = el("button", "btn", "Say it now"); go.type = "button";
+      go.addEventListener("click", () => {
+        if (!SDK() || !S.key) { toast("Add your Azure key on the Read tab first."); return; }
+        try { speechSynthesis.cancel(); } catch (e) {}
+        go.disabled = true; out.textContent = "Listening…"; out.className = "";
+        let rec;
+        try { rec = makeRecognizer(w.word); } catch (e) { go.disabled = false; out.textContent = "Couldn't start listening."; return; }
+        const end = () => { try { rec.close(); } catch (e) {} go.disabled = false; go.textContent = "Try again"; };
+        rec.recognizeOnceAsync((res) => {
+          const r = parse(res); const a = r && Number(r.pa.AccuracyScore);
+          if (!r || !isFinite(a)) out.textContent = res && res.errorDetails ? cancelMessage(res) : "I didn't catch that. Try again, a little louder.";
+          else { const sc = Math.round(a); w.tries++; w.last = sc; w.best = Math.max(w.best, sc); w.t = Date.now(); persist();
+            out.className = band(sc); out.textContent = sc + " out of 100. " + (sc >= 80 ? "That's it." : sc >= 60 ? "Close. Listen once more and repeat." : "Not yet. Hear it slowly, then try again."); }
+          end();
+        }, (err) => { out.textContent = cancelMessage({ errorDetails: String(err) }); end(); });
+      });
+      const rm = el("button", "chip", "Remove word"); rm.type = "button"; rm.addEventListener("click", () => { delete S.words[id]; persist(); closeSheet(false); renderWords(); });
+      const done = el("button", "btn ghost", "Done"); done.type = "button"; done.addEventListener("click", () => { closeSheet(false); renderWords(); });
+      sh.append(chips, out, go, el("div", "row"), done, rm);
+    }, renderWords);
+  }
+
+  /* ---------- book and goal ---------- */
+  function bookSheet() {
+    openSheet((sh) => {
+      sh.append(el("h2", null, "Your book and goal"));
+      const mk = (label, id, type, val) => { const l = el("label", "f", label); const i = el("input", "field"); i.id = id; i.type = type; if (type === "number") i.inputMode = "numeric"; i.value = val == null ? "" : String(val); l.append(i); sh.append(l); return i; };
+      const t = mk("Book title", "bTitle", "text", S.book), p = mk("Page you're on", "bPage", "number", S.page || ""), tot = mk("Last page of the book", "bTotal", "number", S.total || ""), dl = mk("Finish by", "bDead", "date", S.deadline);
+      const b = el("button", "btn", "Save"); b.type = "button";
+      b.addEventListener("click", () => { S.book = t.value.trim().slice(0, 120) || S.book; S.page = Math.max(0, parseInt(p.value, 10) || 0); S.total = Math.max(0, parseInt(tot.value, 10) || 0); S.deadline = /^\d{4}-\d{2}-\d{2}$/.test(dl.value) ? dl.value : ""; persist(); closeSheet(false); render(); });
+      const k = el("button", "btn ghost", "Change Azure key"); k.type = "button"; k.addEventListener("click", () => { closeSheet(false); $("setup").hidden = false; $("keyInput").value = ""; $("regionInput").value = S.region; });
+      sh.append(b, k);
+    });
+  }
+  $("bookBtn").addEventListener("click", () => { if (!sess) bookSheet(); });
+  $("keySave").addEventListener("click", () => {
+    const k = $("keyInput").value.trim(), r = $("regionInput").value.trim().toLowerCase().replace(/\s+/g, "");
+    if (k.length < 20 || !r) { toast("Paste the full Key 1 and the region, for example eastus."); return; }
+    S.key = k; S.region = r; persist(); $("keyInput").value = ""; $("setup").hidden = true; render(); toast("Saved. Tap the button and read out loud.");
+  });
+
+  /* ---------- rendering ---------- */
+  function renderTimer() { $("timer").textContent = fmtClock(sess ? Math.floor((Date.now() - sess.t) / 1000) : 0); }
+  function render() {
+    const on = !!sess;
+    $("recBtn").setAttribute("aria-pressed", on ? "true" : "false"); $("recBtn").setAttribute("aria-label", on ? "Stop reading" : "Start reading");
+    renderTimer();
+    $("status").textContent = on ? "Listening. Words that need work are marked." : S.key ? "Tap the button, then read out loud." : "Add your Azure key below to start.";
+    const b = $("bookBtn"); b.replaceChildren(el("b", null, S.book)); if (S.page) b.append(el("span", null, "page " + S.page)); b.append(el("u", null, "change"));
+    const t = $("today"); t.replaceChildren();
+    if (S.sessions.length) { const wk = weekStart(Date.now()), n = streak(); t.append(el("b", null, mins(S.sessions.filter((s) => s.t >= wk)) + " min"), " this week · ", el("b", null, n + (n === 1 ? " day" : " days")), " in a row"); }
+    else t.textContent = "Your first read sets your benchmark.";
+    const g = $("goal"); g.replaceChildren();
+    if (S.deadline && S.total) {
+      const end = new Date(S.deadline + "T23:59:59"), days = Math.ceil((end.getTime() - Date.now()) / DAY), when = end.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+      if (S.page >= S.total) g.textContent = "You finished the book. Well done.";
+      else if (days < 1) g.textContent = "Your goal date has passed. " + (S.total - S.page) + " pages to go.";
+      else g.append("Goal: finish by " + when + ". ", el("b", null, "About " + Math.ceil((S.total - S.page) / days) + " pages a day"), ", " + (S.total - S.page) + " to go.");
+    }
+    renderWords(); renderProgress();
+  }
+  function renderWords() {
+    const box = $("wordsBody"); box.replaceChildren();
+    const list = Object.keys(S.words).map((k) => S.words[k]).sort((a, b) => a.last - b.last || b.t - a.t);
+    if (!list.length) { box.append(el("div", "empty", "Words you stumble on while reading land here, with a score. Tap one to practise it until it's right.")); return; }
+    box.append(el("p", "muted small", list.length + (list.length === 1 ? " word" : " words") + ", weakest first. Tap one to practise."));
+    const wl = el("div", "wlist");
+    for (const w of list.slice(0, 60)) { const r = el("button", "wrow"); r.type = "button"; r.append(el("b", null, w.word), el("em", band(w.last), String(w.last))); r.addEventListener("click", () => practise(norm(w.word))); wl.append(r); }
+    box.append(wl);
+  }
+  function renderProgress() {
+    const box = $("progressBody"); box.replaceChildren();
+    if (!S.sessions.length) { box.append(el("div", "empty", "Read out loud once and your benchmark appears here: pronunciation, accuracy, fluency and pace.")); return; }
+    const first = S.sessions[0], last = S.sessions[S.sessions.length - 1], wk = weekStart(Date.now());
+    const tiles = el("div", "tiles");
+    const tile = (l, v, sub) => { const t = el("div", "tile"); t.append(el("small", null, l), el("strong", null, String(v)), el("small", null, sub)); return t; };
+    const d = last.pron - first.pron;
+    tiles.append(tile("Pronunciation", last.pron, S.sessions.length > 1 ? (d >= 0 ? "+" : "−") + Math.abs(d) + " since your benchmark" : "your benchmark"), tile("Minutes this week", mins(S.sessions.filter((s) => s.t >= wk)), "read aloud"), tile("Streak", streak(), "days in a row"));
+    box.append(tiles);
+    const recent = S.sessions.slice(-10), blk = el("div", "block"); blk.append(el("h2", null, "Pronunciation, read by read"));
+    const bars = el("div", "bars");
+    recent.forEach((s, i) => { const b = el("div", "bar" + (i === recent.length - 1 ? " now" : "")); b.append(el("span", null, String(s.pron))); const x = el("div"); x.style.height = Math.max(3, s.pron) + "%"; b.append(x); bars.append(b); });
+    blk.append(bars, el("p", "muted small", "Scores are out of 100, judged against American English, the closest model to Canadian speech."));
+    box.append(blk);
+    const tb = el("table"), hd = el("tr"); ["Date", "Min", "Pron.", "Acc.", "Flu.", "Pace"].forEach((h) => hd.append(el("th", null, h))); tb.append(hd);
+    S.sessions.slice(-12).reverse().forEach((s) => { const tr = el("tr"); [new Date(s.t).toLocaleDateString(undefined, { month: "short", day: "numeric" }), Math.max(1, Math.round(s.seconds / 60)), s.pron, s.acc, s.flu, s.wpm].forEach((v) => tr.append(el("td", null, String(v)))); tb.append(tr); });
+    const tw = el("div", "tablewrap"); tw.append(tb); box.append(tw);
+  }
+  document.querySelectorAll(".tabs button").forEach((b) => b.addEventListener("click", () => {
+    document.querySelectorAll(".tabs button").forEach((x) => x.removeAttribute("aria-current")); b.setAttribute("aria-current", "page");
+    for (const v of ["read", "words", "progress"]) $("view-" + v).hidden = v !== b.dataset.tab; window.scrollTo(0, 0);
+  }));
+  $("setup").hidden = !!S.key;
+  render();
+})();
+</script>
+</body>
+</html>
