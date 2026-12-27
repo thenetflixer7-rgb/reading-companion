@@ -1,0 +1,55 @@
+# Reading companion: project brief
+
+## Who it's for and why
+
+Michel is a native French speaker who wants to read more paper books in English, read them out loud, and sound clearer and more eloquent. He finds reading boring when he can't see progress. The app sits beside him while he reads a physical book. He is the only user for now.
+
+He wants to direct, not do technical work. Keep his involvement to one-line approvals. He gets overwhelmed quickly, so the app must stay simple: one obvious action per screen, no settings sprawl.
+
+## The core loop (must work on his iPhone)
+
+1. He taps a small record button and reads his paper book out loud.
+2. The app listens through the microphone and grades his speech. Listening and grading is the whole point. A timer alone is a failure.
+3. When he stops, he sees a grade and the words he stumbled on.
+4. He practises those words until they score well.
+5. He sees improvement week to week and month to month.
+
+## What is already built (index.html, single file, no build step)
+
+- Azure Speech pronunciation assessment through the browser Speech SDK (unscripted, continuous, en-US, prosody on). Scores: pronunciation, accuracy, fluency, rhythm (prosody), pace in words a minute.
+- Live transcript while reading. Words under 60 accuracy get a highlighter mark, 60 to 79 an underline.
+- A ring around the record button that moves with his voice (Web Audio analyser on the same microphone stream).
+- Grade sheet with an animated gauge. The first graded read is his benchmark.
+- Words tab: stumbled words, weakest first. Tap one to hear it (browser speech synthesis) and say it for a scripted score.
+- Progress tab: benchmark versus latest score, bar chart of recent reads, minutes this week, streak, session table.
+- Book and goal: Atomic Habits, on page 15, last page 264, finish by 2027-01-27, shown as pages a day.
+- Azure key and region are pasted once in the app and stored in localStorage only. All history is in localStorage.
+
+## Status
+
+Tested only against a simulated speech service in headless Chromium. Never run with a real microphone or a real Azure key. Expect to fix things after his first real read on iPhone Safari.
+
+Likely trouble spots to check first:
+- `AudioConfig.fromStreamInput(mediaStream)` on iOS Safari. There is a fallback to the default microphone input.
+- `enableProsodyAssessment` is set as either a method or a property, whichever the SDK version exposes.
+- AudioContext and getUserMedia inside the tap gesture on iOS, including when launched from the Home Screen.
+- The SDK is loaded from jsDelivr, pinned to 1.40.0.
+
+## Rules
+
+- Never put the Azure key in the repository, in code, or in logs. The repository is public. He has Key 1 saved locally and pastes it into the app himself. Region is eastus, free F0 tier.
+- Hosting: static. GitHub Pages from main, root folder. Fly.io is not needed (he uses it for web apps with a server, and Netlify for websites).
+- Design: he likes the current look. Keep the tokens at the top of the stylesheet, the small record button, the highlighter marks, and both light and dark themes. Make it feel alive, never generic. Minimise em dashes in copy.
+- Do not add features without asking. Do not make him configure anything.
+- Be honest in the UI about limits: scores are judged against American English, the closest model Azure has to Canadian speech.
+
+## Wanted next, in this order, only after the core loop works on his phone
+
+1. Word help: meaning, "say it like" respelling, French translation and a pronunciation tip for French speakers, for each stumbled word. This needs an AI model call, so it needs a small server or serverless function to hold that key. Ask before adding one.
+2. Snap a photo of the page to read the page number and count pages read.
+3. Opening a word closes any other open word. Lists stay compact.
+4. Book suggestions based on what he wants to become better at.
+5. A year-end recap in the style of a music app's yearly wrap: books, genres, minutes, words learned, score improvement.
+6. Sync or export, so history is not tied to one phone.
+
+A first version of items 1 to 3 exists as a Claude artifact he uses inside the Claude app. It cannot use the iPhone microphone, which is why this standalone app exists.
