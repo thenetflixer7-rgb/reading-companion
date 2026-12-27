@@ -55,6 +55,24 @@ p { margin: 0; }
 .rec[aria-pressed="true"]::after { content: ""; position: absolute; inset: -3px; border-radius: 50%; border: 3px solid var(--accent); animation: pulse 2s ease-out infinite; }
 @keyframes pulse { from { transform: scale(1); opacity: .7; } to { transform: scale(1.22); opacity: 0; } }
 @media (prefers-reduced-motion: reduce) { .rec[aria-pressed="true"]::after { animation: none; opacity: 0; } .rec i { transition: none; } }
+.orb { position: relative; width: 220px; height: 220px; display: grid; place-items: center; margin: -18px 0 -30px; }
+.orb canvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.orb.live .rec::after { display: none; }
+.center { text-align: center; }
+.gauge { position: relative; width: 190px; height: 190px; align-self: center; display: grid; place-items: center; }
+.gauge svg { position: absolute; inset: 0; width: 100%; height: 100%; transform: rotate(-90deg); }
+.gauge circle { fill: none; stroke-width: 12; }
+.gauge .trk { stroke: var(--soft); }
+.gauge .arc { stroke: currentColor; stroke-linecap: round; transition: stroke-dashoffset 1.1s cubic-bezier(.2, .8, .2, 1); }
+.gauge strong { font-family: var(--font-display); font-weight: 700; font-size: 60px; line-height: 1; color: var(--ink); font-variant-numeric: tabular-nums; margin-top: -8px; }
+.gauge small { position: absolute; bottom: 44px; font-size: 12px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+.gauge.lo { color: var(--accent); } .gauge.md { color: var(--warn); } .gauge.hi { color: var(--good); }
+@media (prefers-reduced-motion: reduce) { .gauge .arc { transition: none; } }
+.meter { display: block; height: 4px; border-radius: 2px; background: var(--soft); position: relative; margin: 4px 0 2px; overflow: hidden; }
+.meter::after { content: ""; position: absolute; inset: 0; width: var(--v, 0%); background: var(--ink); border-radius: 2px; }
+.journey { font-family: var(--font-display); font-weight: 700; font-size: 52px; line-height: 1; font-variant-numeric: tabular-nums; display: flex; align-items: baseline; gap: 12px; flex-wrap: wrap; }
+.journey i { font-style: normal; color: var(--muted); font-weight: 500; }
+.journey small { font-family: var(--font-body); font-size: 14px; font-weight: 500; color: var(--muted); flex-basis: 100%; }
 .timer { font-family: var(--font-display); font-weight: 700; font-size: 44px; line-height: 1; font-variant-numeric: tabular-nums; }
 .status, .today { color: var(--muted); text-align: center; }
 .today { font-size: 14px; } .today b { color: var(--ink); font-weight: 600; }
@@ -112,7 +130,7 @@ th { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: u
   <section class="view" id="view-read">
     <button class="book" id="bookBtn" type="button" aria-label="Change book"></button>
     <div class="stage">
-      <button class="rec" id="recBtn" type="button" aria-pressed="false" aria-label="Start reading"><i></i></button>
+      <div class="orb" id="orb"><canvas id="viz" width="440" height="440" aria-hidden="true"></canvas><button class="rec" id="recBtn" type="button" aria-pressed="false" aria-label="Start reading"><i></i></button></div>
       <div class="timer" id="timer">00:00</div>
       <div class="status" id="status">Tap the button, then read out loud.</div>
       <div class="today" id="today"></div>
@@ -177,11 +195,13 @@ th { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: u
 
   /* ---------- Azure pronunciation assessment ---------- */
   const SDK = () => window.SpeechSDK;
-  function makeRecognizer(referenceText) {
+  function makeRecognizer(referenceText, stream) {
     const sdk = SDK();
     const cfg = sdk.SpeechConfig.fromSubscription(S.key, S.region);
     cfg.speechRecognitionLanguage = "en-US";
-    const rec = new sdk.SpeechRecognizer(cfg, sdk.AudioConfig.fromDefaultMicrophoneInput());
+    let audio = null;
+    if (stream) { try { audio = sdk.AudioConfig.fromStreamInput(stream); } catch (e) { audio = null; } }
+    const rec = new sdk.SpeechRecognizer(cfg, audio || sdk.AudioConfig.fromDefaultMicrophoneInput());
     const pa = new sdk.PronunciationAssessmentConfig(referenceText || "", sdk.PronunciationAssessmentGradingSystem.HundredMark, sdk.PronunciationAssessmentGranularity.Word, false);
     try { if (typeof pa.enableProsodyAssessment === "function") pa.enableProsodyAssessment(); else pa.enableProsodyAssessment = true; } catch (e) {}
     pa.applyTo(rec);
@@ -197,7 +217,44 @@ th { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: u
   const cancelMessage = (e) => { const d = String((e && e.errorDetails) || ""); return /401|403|auth|subscription|key/i.test(d) ? "Azure refused the key. Check the key and region in setup." : /quota|429/i.test(d) ? "Your free Azure allowance is used up for now." : /microphone|permission|NotAllowed/i.test(d) ? "The microphone is blocked. Allow it in Safari's settings for this site." : "Listening stopped. " + d.slice(0, 120); };
 
   /* ---------- reading session ---------- */
-  let sess = null, tick = null, wake = null;
+  let sess = null, tick = null, wake = null, starting = false, vizRaf = 0;
+  const lv = new Float32Array(64);
+  /* The ring around the button moves with your voice, so you can see it is really listening. */
+  function drawViz(levels) {
+    const c = $("viz"), g = c.getContext("2d"), W = c.width, R = W / 2, n = 64, base = R * 0.56;
+    const css = getComputedStyle(document.documentElement);
+    g.clearRect(0, 0, W, W); g.lineCap = "round"; g.lineWidth = W / 100;
+    g.strokeStyle = css.getPropertyValue(levels ? "--accent" : "--line").trim() || "#888";
+    for (let i = 0; i < n; i++) {
+      const a = (i / n) * Math.PI * 2 - Math.PI / 2, v = levels ? levels[i] : 0, len = R * 0.03 + v * R * 0.38;
+      g.globalAlpha = levels ? 0.3 + v * 0.7 : 1;
+      g.beginPath(); g.moveTo(R + Math.cos(a) * base, R + Math.sin(a) * base); g.lineTo(R + Math.cos(a) * (base + len), R + Math.sin(a) * (base + len)); g.stroke();
+    }
+    g.globalAlpha = 1;
+  }
+  function vizLoop(an) {
+    const buf = new Uint8Array(an.frequencyBinCount);
+    $("orb").classList.add("live");
+    const f = () => {
+      if (!sess) { lv.fill(0); $("orb").classList.remove("live"); drawViz(null); return; }
+      an.getByteFrequencyData(buf);
+      for (let i = 0; i < 64; i++) { const b = i < 32 ? i : 63 - i; lv[i] = lv[i] * 0.6 + (buf[2 + b] / 255) * 0.4; }
+      drawViz(lv); vizRaf = requestAnimationFrame(f);
+    };
+    f();
+  }
+  function gauge(val, cls) {
+    const ns = "http://www.w3.org/2000/svg", C = 2 * Math.PI * 68, wrap = el("div", "gauge " + cls), svg = document.createElementNS(ns, "svg");
+    svg.setAttribute("viewBox", "0 0 160 160");
+    const mk = (c) => { const o = document.createElementNS(ns, "circle"); o.setAttribute("cx", "80"); o.setAttribute("cy", "80"); o.setAttribute("r", "68"); o.setAttribute("class", c); return o; };
+    const arc = mk("arc"); arc.style.strokeDasharray = String(C); arc.style.strokeDashoffset = String(C);
+    svg.append(mk("trk"), arc);
+    const num = el("strong", null, "0"); wrap.append(svg, num, el("small", null, "out of 100"));
+    requestAnimationFrame(() => requestAnimationFrame(() => { arc.style.strokeDashoffset = String(C * (1 - val / 100)); }));
+    const t0 = performance.now(), step = (t) => { const k = Math.min(1, (t - t0) / 1000); num.textContent = String(Math.round(val * (1 - Math.pow(1 - k, 3)))); if (k < 1) requestAnimationFrame(step); };
+    requestAnimationFrame(step);
+    return wrap;
+  }
   function addWordStat(w, acc) {
     const id = norm(w); if (id.length < 4) return;
     const r = S.words[id] || (S.words[id] = { word: id, tries: 0, worst: 100, best: 0, last: 0, t: Date.now() });
@@ -206,9 +263,18 @@ th { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: u
   function start() {
     if (!SDK()) { toast("The speech engine didn't load. Check your connection and reopen the app."); return; }
     if (!S.key) { $("setup").hidden = false; $("keyInput").focus(); return; }
+    if (starting) return; starting = true;
+    let ac = null; try { ac = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) {}
+    const md = navigator.mediaDevices;
+    if (md && md.getUserMedia) md.getUserMedia({ audio: true }).then((st) => begin(st, ac), () => { starting = false; try { if (ac) ac.close(); } catch (e) {} toast("The microphone is blocked. Allow it for this site in Safari, then try again."); });
+    else begin(null, ac);
+  }
+  function begin(stream, ac) {
+    starting = false;
     let rec;
-    try { rec = makeRecognizer(""); } catch (e) { toast("Couldn't start listening. Check the key and region."); return; }
-    sess = { t: Date.now(), rec, n: 0, accSum: 0, flu: 0, pro: 0, proN: 0, pron: 0, dur: 0, low: [] };
+    try { rec = makeRecognizer("", stream); } catch (e) { if (stream) stream.getTracks().forEach((t) => t.stop()); toast("Couldn't start listening. Check the key and region."); return; }
+    sess = { t: Date.now(), rec, stream, ac, n: 0, accSum: 0, flu: 0, pro: 0, proN: 0, pron: 0, dur: 0, low: [] };
+    if (stream && ac) { try { const an = ac.createAnalyser(); an.fftSize = 256; an.smoothingTimeConstant = 0.75; ac.createMediaStreamSource(stream).connect(an); if (ac.state === "suspended") ac.resume(); vizLoop(an); } catch (e) {} }
     const live = $("live"); live.replaceChildren(); live.hidden = false;
     const part = el("span", "part"); live.append(part);
     rec.recognizing = (s, e) => { part.textContent = " " + e.result.text; live.scrollTop = live.scrollHeight; };
@@ -237,7 +303,9 @@ th { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: u
   function stop(failed) {
     const s = sess; if (!s) return; sess = null;
     clearInterval(tick); try { if (wake) wake.release(); } catch (e) {} wake = null;
-    const done = () => { try { s.rec.close(); } catch (e) {} if (!failed) finish(s); };
+    let closed = false;
+    const done = () => { if (closed) return; closed = true; try { s.rec.close(); } catch (e) {} try { if (s.stream) s.stream.getTracks().forEach((t) => t.stop()); if (s.ac) s.ac.close(); } catch (e) {} if (!failed) finish(s); };
+    cancelAnimationFrame(vizRaf); lv.fill(0); $("orb").classList.remove("live"); drawViz(null);
     try { s.rec.stopContinuousRecognitionAsync(done, done); } catch (e) { done(); }
     render();
   }
@@ -255,10 +323,10 @@ th { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: u
       const n = streak(); toast("Saved. " + (n > 1 ? n + " days in a row." : "Day one of your streak."));
     };
     openSheet((sh) => {
-      sh.append(el("div", "label", S.sessions.length ? "Your grade" : "Your benchmark"));
-      const big = el("div", "score " + band(r.pron), String(r.pron)); big.append(el("small", null, " / 100 pronunciation")); sh.append(big, el("p", null, verdict(r.pron)));
+      sh.append(el("h2", "center", S.sessions.length ? "Your grade" : "Your benchmark"));
+      sh.append(el("div", "label center", "Pronunciation"), gauge(r.pron, band(r.pron)), el("p", "center", verdict(r.pron)));
       const tiles = el("div", "tiles");
-      const tile = (l, v, sub) => { const t = el("div", "tile"); t.append(el("small", null, l), el("strong", null, String(v)), el("small", null, sub)); return t; };
+      const tile = (l, v, sub) => { const t = el("div", "tile"), m = el("i", "meter"); m.style.setProperty("--v", Math.min(100, l === "Pace" ? v / 2 : v) + "%"); t.append(el("small", null, l), el("strong", null, String(v)), m, el("small", null, sub)); return t; };
       tiles.append(tile("Accuracy", r.acc, "sounds said right"), tile("Fluency", r.flu, "smooth, few stalls"), r.pro != null ? tile("Rhythm", r.pro, "stress and melody") : tile("Pace", r.wpm, "words a minute"));
       sh.append(tiles);
       if (r.pro != null) sh.append(el("p", "muted small", "Pace: " + r.wpm + " words a minute. Fluent adults read aloud at roughly 150 to 180."));
@@ -340,6 +408,7 @@ th { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: u
       else if (days < 1) g.textContent = "Your goal date has passed. " + (S.total - S.page) + " pages to go.";
       else g.append("Goal: finish by " + when + ". ", el("b", null, "About " + Math.ceil((S.total - S.page) / days) + " pages a day"), ", " + (S.total - S.page) + " to go.");
     }
+    if (!on) drawViz(null);
     renderWords(); renderProgress();
   }
   function renderWords() {
@@ -358,6 +427,7 @@ th { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: u
     const tiles = el("div", "tiles");
     const tile = (l, v, sub) => { const t = el("div", "tile"); t.append(el("small", null, l), el("strong", null, String(v)), el("small", null, sub)); return t; };
     const d = last.pron - first.pron;
+    if (S.sessions.length > 1) { const j = el("div", "journey"); j.append(String(first.pron), el("i", null, "\u2192"), String(last.pron), el("small", null, "Pronunciation, from your benchmark to your latest read.")); box.append(j); }
     tiles.append(tile("Pronunciation", last.pron, S.sessions.length > 1 ? (d >= 0 ? "+" : "−") + Math.abs(d) + " since your benchmark" : "your benchmark"), tile("Minutes this week", mins(S.sessions.filter((s) => s.t >= wk)), "read aloud"), tile("Streak", streak(), "days in a row"));
     box.append(tiles);
     const recent = S.sessions.slice(-10), blk = el("div", "block"); blk.append(el("h2", null, "Pronunciation, read by read"));
