@@ -21,6 +21,9 @@ He wants to direct, not do technical work. Keep his involvement to one-line appr
 - A ring around the record button that moves with his voice (Web Audio analyser on the same microphone stream).
 - Grade sheet with an animated gauge. The first graded read is his benchmark.
 - Words tab: stumbled words, weakest first. Tap one to hear it (browser speech synthesis) and say it for a scripted score.
+- Practice sheet per word: IPA and a short meaning from the free dictionaryapi.dev (no key), a "say it like" respelling generated in code from the IPA, a rule-based tip for French speakers, up to three example sentences he can read aloud for a score with weak words marked, and sound-by-sound scores from Azure (IPA phonemes, with what was actually heard). Confirmed working on his iPhone with a real key on 2026-12-27 for the core read, grade and word practice; the dictionary lookup, sentences and sound-by-sound view were added after that and are untested on device.
+- Words keep their history: the list shows "was N" when a word has improved, and counts words that went from weak to solid.
+- Progress tab has Copy my history and Restore, because iOS gives the Home Screen app and Safari separate storage.
 - Progress tab: benchmark versus latest score, bar chart of recent reads, minutes this week, streak, session table.
 - Book and goal: Atomic Habits, on page 15, last page 264, finish by 2027-01-27, shown as pages a day.
 - Azure key and region are pasted once in the app and stored in localStorage only. All history is in localStorage.

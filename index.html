@@ -59,6 +59,12 @@ p { margin: 0; }
 .orb canvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
 .orb.live .rec::after { display: none; }
 .center { text-align: center; }
+.ipa { font-size: 17px; color: var(--muted); }
+.say { font-family: var(--font-display); font-weight: 700; font-size: 24px; letter-spacing: .01em; overflow-wrap: anywhere; }
+.info { display: flex; flex-direction: column; gap: 10px; }
+.sounds { display: flex; flex-wrap: wrap; gap: 6px; }
+.sounds span { min-width: 34px; text-align: center; padding: 6px 8px; border-radius: 10px; border: 1.5px solid currentColor; font-size: 18px; font-weight: 600; }
+textarea.field { height: 120px; padding: 12px 16px; font-size: 13px; resize: none; font-family: ui-monospace, Menlo, monospace; }
 .gauge { position: relative; width: 190px; height: 190px; align-self: center; display: grid; place-items: center; }
 .gauge svg { position: absolute; inset: 0; width: 100%; height: 100%; transform: rotate(-90deg); }
 .gauge circle { fill: none; stroke-width: 12; }
@@ -96,9 +102,13 @@ label.f { display: flex; flex-direction: column; gap: 6px; font-size: 14px; colo
 .tile strong { font-family: var(--font-display); font-size: 30px; line-height: 1.1; font-variant-numeric: tabular-nums; }
 .tile small { font-size: 12px; color: var(--muted); line-height: 1.35; }
 .sheet .tile { background: var(--bg); }
+.sheet > * { flex-shrink: 0; }
+.sent .mid { text-decoration: underline; text-decoration-color: var(--warn); text-decoration-thickness: 2px; text-underline-offset: 4px; }
+.sent .bad { background: var(--mark); color: var(--mark-ink); border-radius: 3px; padding: 0 3px; }
 .wlist { display: flex; flex-direction: column; gap: 8px; }
 .wrow { display: flex; align-items: baseline; gap: 10px; width: 100%; text-align: left; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 14px 16px; }
 .wrow b { font-family: var(--font-word); font-weight: 500; font-size: 21px; overflow-wrap: anywhere; min-width: 0; }
+.wrow .sent { font-family: var(--font-word); font-size: 18px; line-height: 1.4; min-width: 0; }
 .wrow em { margin-left: auto; font-style: normal; font-variant-numeric: tabular-nums; font-weight: 600; }
 .lo { color: var(--accent); } .md { color: var(--warn); } .hi { color: var(--good); }
 .chips { display: flex; flex-wrap: wrap; gap: 8px; }
@@ -144,6 +154,7 @@ th { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: u
       <label class="f" for="regionInput" id="regionRow" hidden>Region<input class="field" id="regionInput" type="text" value="eastus" autocapitalize="none" spellcheck="false"></label>
       <button class="chip" id="regionShow" type="button" style="align-self:flex-start">My Azure resource isn't in East US</button>
       <button class="btn" id="keySave" type="button">Save</button>
+      <button class="btn ghost" id="restoreOpen" type="button">I already used this in Safari</button>
     </div>
   </section>
   <section class="view" id="view-words" hidden><h1>Words to practise</h1><div id="wordsBody" class="view"></div></section>
@@ -200,11 +211,16 @@ th { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: u
     const sdk = SDK();
     const cfg = sdk.SpeechConfig.fromSubscription(S.key, S.region);
     cfg.speechRecognitionLanguage = "en-US";
+    if (referenceText) { try { cfg.setProperty(sdk.PropertyId.Speech_SegmentationSilenceTimeoutMs, "500"); cfg.setProperty(sdk.PropertyId.SpeechServiceConnection_EndSilenceTimeoutMs, "500"); } catch (e) {} }
     let audio = null;
     if (stream) { try { audio = sdk.AudioConfig.fromStreamInput(stream); } catch (e) { audio = null; } }
     const rec = new sdk.SpeechRecognizer(cfg, audio || sdk.AudioConfig.fromDefaultMicrophoneInput());
-    const pa = new sdk.PronunciationAssessmentConfig(referenceText || "", sdk.PronunciationAssessmentGradingSystem.HundredMark, sdk.PronunciationAssessmentGranularity.Word, false);
-    try { if (typeof pa.enableProsodyAssessment === "function") pa.enableProsodyAssessment(); else pa.enableProsodyAssessment = true; } catch (e) {}
+    let pa = null;
+    if (referenceText) { try { pa = sdk.PronunciationAssessmentConfig.fromJSON(JSON.stringify({ referenceText, gradingSystem: "HundredMark", granularity: "Phoneme", phonemeAlphabet: "IPA", nBestPhonemeCount: 3 })); } catch (e) { pa = null; } }
+    if (!pa) {
+      pa = new sdk.PronunciationAssessmentConfig(referenceText || "", sdk.PronunciationAssessmentGradingSystem.HundredMark, referenceText ? sdk.PronunciationAssessmentGranularity.Phoneme : sdk.PronunciationAssessmentGranularity.Word, false);
+      try { if (typeof pa.enableProsodyAssessment === "function") pa.enableProsodyAssessment(); else pa.enableProsodyAssessment = true; } catch (e) {}
+    }
     pa.applyTo(rec);
     return rec;
   }
@@ -340,11 +356,134 @@ th { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: u
   }
   $("recBtn").addEventListener("click", () => { if (sess) stop(false); else start(); });
 
+  /* ---------- how to say a word: IPA, a plain respelling, and a tip for French speakers ---------- */
+  const VOW = [["aɪ", "igh"], ["aʊ", "ow"], ["eɪ", "ay"], ["oʊ", "oh"], ["əʊ", "oh"], ["ɔɪ", "oy"], ["ɪə", "eer"], ["eə", "air"], ["ɛə", "air"], ["ʊə", "oor"], ["iː", "ee"], ["uː", "oo"], ["ɑː", "ah"], ["ɔː", "aw"], ["ɜː", "ur"], ["ɝ", "ur"], ["ɚ", "ur"], ["ɜ", "ur"], ["i", "ee"], ["ɪ", "ih"], ["e", "eh"], ["ɛ", "eh"], ["æ", "a"], ["ɑ", "ah"], ["ɒ", "o"], ["ɔ", "aw"], ["ʊ", "oo"], ["u", "oo"], ["ʌ", "uh"], ["ə", "uh"], ["ɐ", "uh"], ["a", "a"], ["o", "oh"]];
+  const CON = [["t͡ʃ", "ch"], ["d͡ʒ", "j"], ["tʃ", "ch"], ["dʒ", "j"], ["ŋ", "ng"], ["ʃ", "sh"], ["ʒ", "zh"], ["θ", "th"], ["ð", "th"], ["ɹ", "r"], ["ɾ", "d"], ["j", "y"], ["ɡ", "g"], ["ɫ", "l"], ["x", "k"]];
+  const ONSET = new Set(["pr", "br", "tr", "dr", "kr", "gr", "fr", "pl", "bl", "kl", "gl", "fl", "sl", "st", "sp", "sk", "sm", "sn", "sw", "tw", "kw", "thr", "shr"]);
+  function respell(ipa) {
+    const src = String(ipa).replace(/[\/\[\]()]/g, "").trim(), toks = [];
+    for (let i = 0; i < src.length;) {
+      const rest = src.slice(i);
+      if (rest[0] === "ˈ" || rest[0] === "'") { toks.push({ t: "s" }); i++; continue; }
+      if (rest[0] === "ˌ" || rest[0] === "." || rest[0] === " " || rest[0] === "-") { toks.push({ t: "b" }); i++; continue; }
+      const v = VOW.find((x) => rest.startsWith(x[0])); if (v) { toks.push({ t: "v", o: v[1] }); i += v[0].length; continue; }
+      const c = CON.find((x) => rest.startsWith(x[0])); if (c) { toks.push({ t: "c", o: c[1] }); i += c[0].length; continue; }
+      if (/[b-df-hk-np-tvwz]/.test(rest[0])) toks.push({ t: "c", o: rest[0] });
+      i++;
+    }
+    const syl = []; let cur = { p: [], v: false, s: false };
+    const push = () => { if (cur.p.length) syl.push(cur); cur = { p: [], v: false, s: false }; };
+    for (const k of toks) {
+      if (k.t === "s") { push(); cur.s = true; }
+      else if (k.t === "b") push();
+      else if (k.t === "c") cur.p.push(k);
+      else {
+        if (cur.v) {
+          const tail = []; while (cur.p.length && cur.p[cur.p.length - 1].t === "c") tail.unshift(cur.p.pop());
+          const two = tail.length >= 2 && ONSET.has(tail[tail.length - 2].o + tail[tail.length - 1].o) ? 2 : Math.min(1, tail.length);
+          cur.p.push.apply(cur.p, tail.slice(0, tail.length - two)); push(); cur.p.push.apply(cur.p, tail.slice(tail.length - two));
+        }
+        cur.p.push(k); cur.v = true;
+      }
+    }
+    push();
+    const parts = syl.filter((x) => x.v || syl.length === 1).map((x) => { const o = x.p.map((q) => q.o).join(""); return x.s && syl.length > 1 ? o.toUpperCase() : o; });
+    return parts.join("-").replace(/ihng/g, "ing").replace(/IHNG/g, "ING");
+  }
+  function tipFor(ipa, word, say) {
+    const out = [], strong = (say.match(/[A-Z]{2,}/) || [])[0];
+    if (strong) out.push("Lean on " + strong + ". Say the other parts quickly and lightly.");
+    if (/[θð]/.test(ipa)) out.push("For \u201Cth\u201D, put your tongue between your teeth. It isn't \u201Cs\u201D, \u201Cz\u201D or \u201Cd\u201D.");
+    else if (/^h/i.test(word) && /h/.test(ipa)) out.push("Breathe out the \u201Ch\u201D at the start. Don't drop it.");
+    else if (/[ɹr]/.test(ipa)) out.push("English \u201Cr\u201D: curl the tongue back. It doesn't touch anything and doesn't come from the throat.");
+    else if (/ɪ/.test(ipa)) out.push("The \u201Cih\u201D is short and relaxed. It isn't the French \u201Ci\u201D.");
+    else if (/ŋ/.test(ipa)) out.push("End \u201Cng\u201D in the nose, with no hard \u201Cg\u201D after it.");
+    return out.slice(0, 2).join(" ");
+  }
+  const makeInfo = (ipa, word, mean, ex) => { const say = ipa ? respell(ipa) : ""; return { ipa: ipa || "", say, mean: String(mean || "").slice(0, 220), tip: ipa ? tipFor(ipa, word, say) : "", ex: Array.isArray(ex) ? ex.slice(0, 3) : [] }; };
+  async function wordInfo(w) {
+    if (w.info && w.info.ipa) return w.info;
+    const r = await fetch("https://api.dictionaryapi.dev/api/v2/entries/en/" + encodeURIComponent(w.word));
+    if (!r.ok) throw new Error("not found");
+    const e = (await r.json())[0] || {}, ph = (e.phonetics || []).filter((x) => x && x.text);
+    const us = ph.find((x) => /-us\./.test(x.audio || "")) || ph[0];
+    const d = e.meanings && e.meanings[0] && e.meanings[0].definitions && e.meanings[0].definitions[0];
+    const ex = [];
+    (e.meanings || []).forEach((m) => (m.definitions || []).forEach((q) => { const t = String(q.example || "").trim(); if (t && t.length <= 140 && t.split(" ").length >= 4 && ex.indexOf(t) < 0) ex.push(t.charAt(0).toUpperCase() + t.slice(1)); }));
+    w.info = makeInfo(us ? us.text : e.phonetic || "", w.word, d ? d.definition : "", ex); persist();
+    return w.info;
+  }
+
+  /* ---------- history lives on this phone: copy it out, paste it in ---------- */
+  const packData = () => "RC1:" + btoa(unescape(encodeURIComponent(JSON.stringify(S))));
+  function restoreData(text) {
+    const m = String(text).trim().match(/RC1:([A-Za-z0-9+\/=]+)/); if (!m) return false;
+    let d; try { d = JSON.parse(decodeURIComponent(escape(atob(m[1])))); } catch (e) { return false; }
+    if (!d || typeof d !== "object") return false;
+    const have = new Set(S.sessions.map((x) => x.t));
+    (Array.isArray(d.sessions) ? d.sessions : []).forEach((x) => { if (x && x.t && !have.has(x.t)) S.sessions.push(x); });
+    S.sessions.sort((a, b) => a.t - b.t);
+    Object.keys(d.words || {}).forEach((k) => { const a = S.words[k], b = d.words[k]; if (b && (!a || (b.t || 0) > (a.t || 0))) S.words[k] = b; });
+    if (!S.key && d.key) { S.key = String(d.key); S.region = String(d.region || "eastus"); }
+    if (d.book && (Number(d.page) || 0) >= (S.page || 0)) { S.book = String(d.book); S.page = Number(d.page) || 0; S.total = Number(d.total) || S.total; S.deadline = d.deadline || S.deadline; }
+    persist(); return true;
+  }
+  function restoreSheet() {
+    openSheet((sh) => {
+      sh.append(el("h2", null, "Bring your history here"), el("p", "muted small", "Open the app where your reading is saved, for example in Safari. Go to Progress and tap \u201CCopy my history\u201D. Then come back here and paste it below."));
+      const ta = el("textarea", "field"); ta.id = "restoreText"; ta.placeholder = "Paste here";
+      const b = el("button", "btn", "Restore"); b.type = "button";
+      b.addEventListener("click", () => { if (restoreData(ta.value)) { closeSheet(false); $("setup").hidden = !!S.key; render(); toast("Your history is here now."); } else toast("That doesn't look like a copied history. Copy it again and paste."); });
+      sh.append(ta, b);
+    });
+  }
+  function transferBlock() {
+    const blk = el("div", "block"); blk.append(el("h2", null, "Your history lives on this phone"), el("p", "muted small", "The Home Screen app and Safari keep separate copies. To move your reads and words from one to the other, copy here and restore there."));
+    const row = el("div", "row");
+    const c = el("button", "btn ghost", "Copy my history"); c.type = "button";
+    c.addEventListener("click", () => { const t = packData(); const done = () => toast("Copied. Open the other app, go to Progress, and tap Restore."); if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(t).then(done, () => showCopy(t)); else showCopy(t); });
+    const r = el("button", "btn ghost", "Restore"); r.type = "button"; r.addEventListener("click", restoreSheet);
+    row.append(c, r); blk.append(row);
+    return blk;
+  }
+  function showCopy(t) { openSheet((sh) => { sh.append(el("h2", null, "Copy this"), el("p", "muted small", "Select all of it and copy.")); const ta = el("textarea", "field"); ta.id = "copyText"; ta.readOnly = true; ta.value = t; sh.append(ta); setTimeout(() => { ta.focus(); ta.select(); }, 50); }); }
+
   /* ---------- practise one word ---------- */
   function practise(id) {
     const w = S.words[id]; if (!w) return;
     openSheet((sh) => {
       sh.append(el("div", "label", "Practice"), el("span", "word", w.word));
+      const info = el("div", "info"), sounds = el("div", "sounds"), said = el("p", "muted small");
+      const showInfo = (x) => {
+        info.replaceChildren(); if (!x) return;
+        if (x.ipa) info.append(el("span", "ipa", x.ipa));
+        if (x.say) { const d = el("div"); d.append(el("div", "label", "Say it like"), el("div", "say", x.say)); info.append(d); }
+        if (x.mean) info.append(el("p", null, x.mean));
+        if (x.tip) { const d = el("div"); d.append(el("div", "label", "Tip"), el("p", null, x.tip)); info.append(d); }
+        if (x.ex && x.ex.length) {
+          const d = el("div", "wlist"); d.append(el("div", "label", "Now in a sentence. Tap one and read it out loud."));
+          x.ex.forEach((t) => {
+            const b = el("button", "wrow"); b.type = "button"; const txt = el("span", "sent", t), sc = el("em", null, ""); b.append(txt, sc);
+            b.addEventListener("click", () => {
+              if (busy) return; if (!SDK() || !S.key) { toast("Add your Azure key on the Read tab first."); return; }
+              try { speechSynthesis.cancel(); } catch (e) {}
+              let rec; try { rec = makeRecognizer(t); } catch (e) { toast("Couldn't start listening."); return; }
+              busy = true; sc.className = ""; sc.textContent = "\u2026";
+              const end = () => { busy = false; try { rec.close(); } catch (e) {} };
+              rec.recognizeOnceAsync((res) => { const r = parse(res), a = r && Number(r.pa.AccuracyScore); if (r && isFinite(a)) {
+                  sc.textContent = String(Math.round(a)); sc.className = band(a);
+                  if (r.words.length) { txt.replaceChildren(); r.words.forEach((q) => { const v = Number(q.PronunciationAssessment && q.PronunciationAssessment.AccuracyScore); txt.append(el("span", !isFinite(v) || v >= 80 ? "" : v >= 60 ? "mid" : "bad", q.Word), " "); }); }
+                } else sc.textContent = "?"; end(); }, () => { sc.textContent = "?"; end(); });
+            });
+            d.append(b);
+          });
+          info.append(d);
+        }
+      };
+      let busy = false;
+      if (w.info) showInfo(w.info); else info.append(el("p", "muted small", "Looking up how to say it…"));
+      wordInfo(w).then(showInfo, () => { if (!w.info) info.replaceChildren(); });
+      sh.append(info);
       const chips = el("div", "chips");
       const h = el("button", "chip", "Hear it"); h.type = "button"; h.addEventListener("click", () => say(w.word, 0.95));
       const sl = el("button", "chip", "Slowly"); sl.type = "button"; sl.addEventListener("click", () => say(w.word, 0.6));
@@ -354,21 +493,34 @@ th { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: u
       go.addEventListener("click", () => {
         if (!SDK() || !S.key) { toast("Add your Azure key on the Read tab first."); return; }
         try { speechSynthesis.cancel(); } catch (e) {}
+        if (busy) return; busy = true;
         go.disabled = true; out.textContent = "Listening…"; out.className = "";
         let rec;
-        try { rec = makeRecognizer(w.word); } catch (e) { go.disabled = false; out.textContent = "Couldn't start listening."; return; }
-        const end = () => { try { rec.close(); } catch (e) {} go.disabled = false; go.textContent = "Try again"; };
+        try { rec = makeRecognizer(w.word); } catch (e) { busy = false; go.disabled = false; out.textContent = "Couldn't start listening."; return; }
+        const end = () => { busy = false; try { rec.close(); } catch (e) {} go.disabled = false; go.textContent = "Try again"; };
         rec.recognizeOnceAsync((res) => {
           const r = parse(res); const a = r && Number(r.pa.AccuracyScore);
           if (!r || !isFinite(a)) out.textContent = res && res.errorDetails ? cancelMessage(res) : "I didn't catch that. Try again, a little louder.";
-          else { const sc = Math.round(a); w.tries++; w.last = sc; w.best = Math.max(w.best, sc); w.t = Date.now(); persist();
+          else { const sc = Math.round(a); w.tries++; w.last = sc; w.best = Math.max(w.best, sc); w.t = Date.now();
+            const phs = [].concat.apply([], r.words.map((x) => x.Phonemes || [])).filter((x) => x && x.Phoneme);
+            sounds.replaceChildren();
+            phs.forEach((x) => { const v = Number(x.PronunciationAssessment && x.PronunciationAssessment.AccuracyScore); sounds.append(el("span", isFinite(v) ? band(v) : "", x.Phoneme)); });
+            if (phs.length) {
+              const sc1 = (x) => Number(x.PronunciationAssessment && x.PronunciationAssessment.AccuracyScore);
+              const heardOf = (x) => { const nb = x.PronunciationAssessment && x.PronunciationAssessment.NBestPhonemes; return nb && nb[0] && nb[0].Phoneme ? nb[0].Phoneme : x.Phoneme; };
+              const target = phs.map((x) => x.Phoneme).join(""), heard = phs.map(heardOf).join("");
+              const weak = phs.slice().sort((a, b) => sc1(a) - sc1(b))[0];
+              said.textContent = "How you said it, sound by sound. " + (heard !== target ? "The target is /" + target + "/. What came out was closer to /" + heard + "/, like \u201C" + respell(heard) + "\u201D. " : "") + (weak && sc1(weak) < 80 ? "Your weakest sound was \u201C" + weak.Phoneme + "\u201D." : "Every sound was close.");
+            } else said.textContent = "";
+            if (phs.length && !(w.info && w.info.ipa)) { w.info = makeInfo("/" + phs.map((x) => x.Phoneme).join("") + "/", w.word, w.info && w.info.mean, w.info && w.info.ex); showInfo(w.info); }
+            persist();
             out.className = band(sc); out.textContent = sc + " out of 100. " + (sc >= 80 ? "That's it." : sc >= 60 ? "Close. Listen once more and repeat." : "Not yet. Hear it slowly, then try again."); }
           end();
         }, (err) => { out.textContent = cancelMessage({ errorDetails: String(err) }); end(); });
       });
       const rm = el("button", "chip", "Remove word"); rm.type = "button"; rm.addEventListener("click", () => { delete S.words[id]; persist(); closeSheet(false); renderWords(); });
       const done = el("button", "btn ghost", "Done"); done.type = "button"; done.addEventListener("click", () => { closeSheet(false); renderWords(); });
-      sh.append(chips, out, go, el("div", "row"), done, rm);
+      sh.append(chips, out, sounds, said, go, done, rm);
     }, renderWords);
   }
 
@@ -386,6 +538,7 @@ th { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: u
   }
   $("bookBtn").addEventListener("click", () => { if (!sess) bookSheet(); });
   $("regionShow").addEventListener("click", () => { $("regionRow").hidden = false; $("regionShow").hidden = true; $("regionInput").focus(); });
+  $("restoreOpen").addEventListener("click", restoreSheet);
   $("keySave").addEventListener("click", () => {
     const k = $("keyInput").value.trim(), r = $("regionInput").value.trim().toLowerCase().replace(/\s+/g, "");
     if (k.length < 20 || !r) { toast("Paste the full Key 1 from Azure."); return; }
@@ -417,14 +570,15 @@ th { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: u
     const box = $("wordsBody"); box.replaceChildren();
     const list = Object.keys(S.words).map((k) => S.words[k]).sort((a, b) => a.last - b.last || b.t - a.t);
     if (!list.length) { box.append(el("div", "empty", "Words you stumble on while reading land here, with a score. Tap one to practise it until it's right.")); return; }
-    box.append(el("p", "muted small", list.length + (list.length === 1 ? " word" : " words") + ", weakest first. Tap one to practise."));
+    const fixed = list.filter((w) => w.last >= 80 && w.worst < 60).length;
+    box.append(el("p", "muted small", list.length + (list.length === 1 ? " word" : " words") + ", weakest first. " + (fixed ? fixed + " you used to struggle with " + (fixed === 1 ? "is" : "are") + " now solid. " : "") + "Tap one to practise."));
     const wl = el("div", "wlist");
-    for (const w of list.slice(0, 60)) { const r = el("button", "wrow"); r.type = "button"; r.append(el("b", null, w.word), el("em", band(w.last), String(w.last))); r.addEventListener("click", () => practise(norm(w.word))); wl.append(r); }
+    for (const w of list.slice(0, 60)) { const r = el("button", "wrow"); r.type = "button"; r.append(el("b", null, w.word)); if (w.tries > 1 && w.last - w.worst >= 10) r.append(el("span", "muted small", "was " + w.worst)); r.append(el("em", band(w.last), String(w.last))); r.addEventListener("click", () => practise(norm(w.word))); wl.append(r); }
     box.append(wl);
   }
   function renderProgress() {
     const box = $("progressBody"); box.replaceChildren();
-    if (!S.sessions.length) { box.append(el("div", "empty", "Read out loud once and your benchmark appears here: pronunciation, accuracy, fluency and pace.")); return; }
+    if (!S.sessions.length) { box.append(el("div", "empty", "Read out loud once and your benchmark appears here: pronunciation, accuracy, fluency and pace."), transferBlock()); return; }
     const first = S.sessions[0], last = S.sessions[S.sessions.length - 1], wk = weekStart(Date.now());
     const tiles = el("div", "tiles");
     const tile = (l, v, sub) => { const t = el("div", "tile"); t.append(el("small", null, l), el("strong", null, String(v)), el("small", null, sub)); return t; };
@@ -439,7 +593,7 @@ th { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: u
     box.append(blk);
     const tb = el("table"), hd = el("tr"); ["Date", "Min", "Pron.", "Acc.", "Flu.", "Pace"].forEach((h) => hd.append(el("th", null, h))); tb.append(hd);
     S.sessions.slice(-12).reverse().forEach((s) => { const tr = el("tr"); [new Date(s.t).toLocaleDateString(undefined, { month: "short", day: "numeric" }), Math.max(1, Math.round(s.seconds / 60)), s.pron, s.acc, s.flu, s.wpm].forEach((v) => tr.append(el("td", null, String(v)))); tb.append(tr); });
-    const tw = el("div", "tablewrap"); tw.append(tb); box.append(tw);
+    const tw = el("div", "tablewrap"); tw.append(tb); box.append(tw, transferBlock());
   }
   document.querySelectorAll(".tabs button").forEach((b) => b.addEventListener("click", () => {
     document.querySelectorAll(".tabs button").forEach((x) => x.removeAttribute("aria-current")); b.setAttribute("aria-current", "page");
