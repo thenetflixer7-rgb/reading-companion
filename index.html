@@ -417,9 +417,17 @@ th { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: u
   /* ---------- history lives on this phone: copy it out, paste it in ---------- */
   const packData = () => "RC1:" + btoa(unescape(encodeURIComponent(JSON.stringify(S))));
   function restoreData(text) {
-    const m = String(text).trim().match(/RC1:([A-Za-z0-9+\/=]+)/); if (!m) return false;
-    let d; try { d = JSON.parse(decodeURIComponent(escape(atob(m[1])))); } catch (e) { return false; }
-    if (!d || typeof d !== "object") return false;
+    // Tolerant on purpose: pasted text can arrive twice, with spaces, line breaks or without its prefix.
+    let d = null;
+    const chunks = String(text).replace(/\s+/g, "").split("RC1:").filter(Boolean);
+    for (const c of chunks) {
+      const m = c.match(/^[A-Za-z0-9+\/]+={0,2}/); if (!m) continue;
+      for (const cut of [0, 1, 2, 3]) {
+        try { const b = m[0].replace(/=+$/, ""); const v = JSON.parse(decodeURIComponent(escape(atob(b.slice(0, b.length - cut))))); if (v && typeof v === "object" && !Array.isArray(v)) { d = v; break; } } catch (e) {}
+      }
+      if (d) break;
+    }
+    if (!d) return false;
     const have = new Set(S.sessions.map((x) => x.t));
     (Array.isArray(d.sessions) ? d.sessions : []).forEach((x) => { if (x && x.t && !have.has(x.t)) S.sessions.push(x); });
     S.sessions.sort((a, b) => a.t - b.t);
@@ -431,10 +439,16 @@ th { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: u
   function restoreSheet() {
     openSheet((sh) => {
       sh.append(el("h2", null, "Bring your history here"), el("p", "muted small", "Open the app where your reading is saved, for example in Safari. Go to Progress and tap \u201CCopy my history\u201D. Then come back here and paste it below."));
-      const ta = el("textarea", "field"); ta.id = "restoreText"; ta.placeholder = "Paste here";
-      const b = el("button", "btn", "Restore"); b.type = "button";
-      b.addEventListener("click", () => { if (restoreData(ta.value)) { closeSheet(false); $("setup").hidden = !!S.key; render(); toast("Your history is here now."); } else toast("That doesn't look like a copied history. Copy it again and paste."); });
-      sh.append(ta, b);
+      const ta = el("textarea", "field"); ta.id = "restoreText"; ta.placeholder = "Paste here"; ta.setAttribute("autocorrect", "off"); ta.setAttribute("autocapitalize", "off"); ta.spellcheck = false;
+      const apply = (text) => {
+        if (restoreData(text)) { closeSheet(false); $("setup").hidden = !!S.key; render(); toast("Your history is here now: " + S.sessions.length + (S.sessions.length === 1 ? " read, " : " reads, ") + Object.keys(S.words).length + " words."); }
+        else toast("I couldn't read that (" + String(text).trim().length + " characters). In the other app, tap Copy my history again, then paste once.");
+      };
+      const pb = el("button", "btn", "Paste and restore"); pb.type = "button";
+      pb.addEventListener("click", () => { if (navigator.clipboard && navigator.clipboard.readText) navigator.clipboard.readText().then(apply, () => toast("Paste it in the box below, then tap Restore.")); else toast("Paste it in the box below, then tap Restore."); });
+      const b = el("button", "btn ghost", "Restore from the box"); b.type = "button";
+      b.addEventListener("click", () => apply(ta.value));
+      sh.append(pb, ta, b);
     });
   }
   function transferBlock() {
