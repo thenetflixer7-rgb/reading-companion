@@ -135,6 +135,8 @@ textarea.field { height: 120px; padding: 12px 16px; font-size: 13px; resize: non
 .snap { display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center; }
 .snap .chips { justify-content: center; }
 .take { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 6px; }
+.miniorb { position: sticky; bottom: 0; z-index: 2; align-self: center; display: flex; flex-direction: column; align-items: center; background: var(--surface); border: 1px solid var(--line); border-radius: 22px; padding: 4px 18px 10px; box-shadow: 0 8px 28px rgba(8, 12, 22, .22); }
+.miniorb canvas { width: 92px; height: 92px; }
 .live { background: var(--surface); border: 1px solid var(--line); border-radius: 18px; padding: 16px 18px; font-family: var(--font-word); font-size: 19px; line-height: 1.6; min-height: 96px; max-height: 40vh; overflow-y: auto; }
 .live .ok { color: var(--ink); }
 .live .mid { text-decoration: underline; text-decoration-color: var(--warn); text-decoration-thickness: 2px; text-underline-offset: 4px; }
@@ -322,18 +324,20 @@ th { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: u
 
   /* ---------- Azure pronunciation assessment ---------- */
   const SDK = () => window.SpeechSDK;
-  function makeRecognizer(referenceText, stream, long) {
+  function makeRecognizer(referenceText, stream, mode) {
+    const long = mode === "page", sent = mode === "sentence";
     const sdk = SDK();
     const cfg = sdk.SpeechConfig.fromSubscription(S.key, S.region);
     cfg.speechRecognitionLanguage = "en-US";
-    if (referenceText && !long) { try { cfg.setProperty(sdk.PropertyId.Speech_SegmentationSilenceTimeoutMs, "500"); cfg.setProperty(sdk.PropertyId.SpeechServiceConnection_EndSilenceTimeoutMs, "500"); } catch (e) {} }
+    // A single word ends after half a second of silence. A sentence gets longer, so a breath mid-sentence doesn't cut it off.
+    if (referenceText && !long) { const ms = sent ? "1500" : "500"; try { cfg.setProperty(sdk.PropertyId.Speech_SegmentationSilenceTimeoutMs, ms); cfg.setProperty(sdk.PropertyId.SpeechServiceConnection_EndSilenceTimeoutMs, ms); } catch (e) {} }
     let audio = null;
     if (stream) { try { audio = sdk.AudioConfig.fromStreamInput(stream); } catch (e) { audio = null; } }
     const rec = new sdk.SpeechRecognizer(cfg, audio || sdk.AudioConfig.fromDefaultMicrophoneInput());
     let pa = null;
-    if (referenceText && !long) { try { pa = sdk.PronunciationAssessmentConfig.fromJSON(JSON.stringify({ referenceText, gradingSystem: "HundredMark", granularity: "Phoneme", phonemeAlphabet: "IPA", nBestPhonemeCount: 3 })); } catch (e) { pa = null; } }
+    if (referenceText && !long && !sent) { try { pa = sdk.PronunciationAssessmentConfig.fromJSON(JSON.stringify({ referenceText, gradingSystem: "HundredMark", granularity: "Phoneme", phonemeAlphabet: "IPA", nBestPhonemeCount: 3 })); } catch (e) { pa = null; } }
     if (!pa) {
-      pa = new sdk.PronunciationAssessmentConfig(referenceText || "", sdk.PronunciationAssessmentGradingSystem.HundredMark, referenceText && !long ? sdk.PronunciationAssessmentGranularity.Phoneme : sdk.PronunciationAssessmentGranularity.Word, !!long);
+      pa = new sdk.PronunciationAssessmentConfig(referenceText || "", sdk.PronunciationAssessmentGradingSystem.HundredMark, referenceText && !long && !sent ? sdk.PronunciationAssessmentGranularity.Phoneme : sdk.PronunciationAssessmentGranularity.Word, long || sent);
       try { if (typeof pa.enableProsodyAssessment === "function") pa.enableProsodyAssessment(); else pa.enableProsodyAssessment = true; } catch (e) {}
     }
     pa.applyTo(rec);
@@ -411,8 +415,8 @@ th { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: u
   let sess = null, tick = null, wake = null, starting = false, vizRaf = 0;
   const lv = new Float32Array(64);
   /* The ring around the button moves with your voice, so you can see it is really listening. */
-  function drawViz(levels) {
-    const c = $("viz"), g = c.getContext("2d"), W = c.width, R = W / 2, n = 64, base = R * 0.56;
+  function drawViz(levels, cv) {
+    const c = cv || $("viz"), g = c.getContext("2d"), W = c.width, R = W / 2, n = 64, base = R * 0.56;
     const css = getComputedStyle(document.documentElement);
     g.clearRect(0, 0, W, W); g.lineCap = "round"; g.lineWidth = W / 100;
     g.strokeStyle = css.getPropertyValue(levels ? "--accent" : "--line").trim() || "#888";
@@ -464,7 +468,7 @@ th { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: u
     starting = false;
     let rec;
     const ref = page && page.text ? page.text : "";
-    try { rec = makeRecognizer(ref, stream, !!ref); } catch (e) { if (stream) stream.getTracks().forEach((t) => t.stop()); toast("Couldn't start listening. Check the key and region."); return; }
+    try { rec = makeRecognizer(ref, stream, ref ? "page" : ""); } catch (e) { if (stream) stream.getTracks().forEach((t) => t.stop()); toast("Couldn't start listening. Check the key and region."); return; }
     sess = { t: Date.now(), rec, stream, ac, n: 0, accSum: 0, flu: 0, pro: 0, proN: 0, pron: 0, dur: 0, low: [], ref, said: [], page: ref ? page : null };
     if (stream && ac) { try { const an = ac.createAnalyser(); an.fftSize = 256; an.smoothingTimeConstant = 0.75; ac.createMediaStreamSource(stream).connect(an); if (ac.state === "suspended") ac.resume(); vizLoop(an); } catch (e) {} }
     const live = $("live"); live.replaceChildren(); live.hidden = false;
@@ -649,11 +653,39 @@ th { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: u
   function showCopy(t) { openSheet((sh) => { sh.append(el("h2", null, "Copy this"), el("p", "muted small", "Select all of it and copy.")); const ta = el("textarea", "field"); ta.id = "copyText"; ta.readOnly = true; ta.value = t; sh.append(ta); setTimeout(() => { ta.focus(); ta.select(); }, 50); }); }
 
   /* ---------- practise one word ---------- */
+  /* Listen once, for a word or a sentence, with the same voice ring as the Read page, in small. */
+  function hear(text, mode, orb) {
+    let ac = null; try { ac = new (window.AudioContext || window.webkitAudioContext)(); } catch (e) {}
+    const md = navigator.mediaDevices, get = md && md.getUserMedia ? md.getUserMedia({ audio: true }).catch(() => null) : Promise.resolve(null);
+    return get.then((stream) => new Promise((ok, no) => {
+      let rec = null, raf = 0, done = false;
+      const cv = orb && orb.querySelector("canvas"), lvl = new Float32Array(64);
+      const clean = () => { if (done) return; done = true; cancelAnimationFrame(raf); try { if (rec) rec.close(); } catch (e) {} try { if (stream) stream.getTracks().forEach((t) => t.stop()); if (ac) ac.close(); } catch (e) {} if (orb) orb.hidden = true; };
+      try { rec = makeRecognizer(text, stream, mode); } catch (e) { clean(); no(e); return; }
+      if (orb) orb.hidden = false;
+      if (stream && ac && cv) { try { const an = ac.createAnalyser(); an.fftSize = 256; an.smoothingTimeConstant = 0.75; ac.createMediaStreamSource(stream).connect(an); if (ac.state === "suspended") ac.resume(); const buf = new Uint8Array(an.frequencyBinCount);
+        const f = () => { an.getByteFrequencyData(buf); for (let i = 0; i < 64; i++) { const b = i < 32 ? i : 63 - i; lvl[i] = lvl[i] * 0.6 + (buf[2 + b] / 255) * 0.4; } drawViz(lvl, cv); raf = requestAnimationFrame(f); }; f(); } catch (e) {} }
+      else if (cv) drawViz(lvl, cv);
+      rec.recognizeOnceAsync((res) => { clean(); ok(res); }, (err) => { clean(); no(err); });
+    }));
+  }
+  function confetti() {
+    try { if (matchMedia("(prefers-reduced-motion: reduce)").matches) return; } catch (e) {}
+    const c = document.createElement("canvas"), d = window.devicePixelRatio || 1; c.style.cssText = "position:fixed;inset:0;width:100%;height:100%;pointer-events:none;z-index:50";
+    c.width = innerWidth * d; c.height = innerHeight * d; document.body.append(c);
+    const g = c.getContext("2d"), css = getComputedStyle(document.documentElement), cols = ["--accent", "--mark", "--good", "--ink"].map((k) => css.getPropertyValue(k).trim() || "#E0402C"), P = [];
+    for (let i = 0; i < 110; i++) P.push({ x: c.width / 2 + (Math.random() - 0.5) * c.width * 0.3, y: c.height * 0.62, vx: (Math.random() - 0.5) * 16 * d, vy: -(9 + Math.random() * 13) * d, r: Math.random() * 6.28, vr: (Math.random() - 0.5) * 0.4, w: (6 + Math.random() * 6) * d, h: (3 + Math.random() * 4) * d, col: cols[i % cols.length] });
+    const t0 = performance.now(), step = (t) => { const k = (t - t0) / 1700; g.clearRect(0, 0, c.width, c.height);
+      P.forEach((q) => { q.vy += 0.45 * d; q.vx *= 0.99; q.x += q.vx; q.y += q.vy; q.r += q.vr; g.save(); g.globalAlpha = Math.max(0, 1 - k * k); g.translate(q.x, q.y); g.rotate(q.r); g.fillStyle = q.col; g.fillRect(-q.w / 2, -q.h / 2, q.w, q.h); g.restore(); });
+      if (k < 1) requestAnimationFrame(step); else c.remove(); };
+    requestAnimationFrame(step);
+  }
   function practise(id) {
     const w = S.words[id]; if (!w) return;
     openSheet((sh) => {
       sh.append(el("div", "label", "Practice"), el("span", "word", w.word));
       const info = el("div", "info"), sounds = el("div", "sounds"), said = el("p", "muted small");
+      const orb = el("div", "miniorb"), ocv = document.createElement("canvas"); ocv.width = 184; ocv.height = 184; orb.append(ocv, el("span", "label", "Listening")); orb.hidden = true;
       const showInfo = (x) => {
         info.replaceChildren(); if (!x) return;
         if (x.ipa) info.append(el("span", "ipa", x.ipa));
@@ -664,18 +696,25 @@ th { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: u
           const d = el("div", "wlist"); d.append(el("div", "label", "Now in a sentence. Tap one and read it out loud."));
           x.ex.forEach((t) => {
             const b = el("button", "wrow"); b.type = "button"; const txt = el("span", "sent", t), sc = el("em", null, ""); b.append(txt, sc);
+            const note = el("p", "muted small");
             b.addEventListener("click", () => {
               if (busy) return; if (!SDK() || !S.key) { toast("Add your Azure key on the Read tab first."); return; }
               try { speechSynthesis.cancel(); } catch (e) {}
-              let rec; try { rec = makeRecognizer(t); } catch (e) { toast("Couldn't start listening."); return; }
-              busy = true; sc.className = ""; sc.textContent = "\u2026";
-              const end = () => { busy = false; try { rec.close(); } catch (e) {} };
-              rec.recognizeOnceAsync((res) => { const r = parse(res), a = r && Number(r.pa.AccuracyScore); if (r && isFinite(a)) {
-                  sc.textContent = String(Math.round(a)); sc.className = band(a);
-                  if (r.words.length) { txt.replaceChildren(); r.words.forEach((q) => { const v = Number(q.PronunciationAssessment && q.PronunciationAssessment.AccuracyScore); txt.append(el("span", !isFinite(v) || v >= 80 ? "" : v >= 60 ? "mid" : "bad", q.Word), " "); }); }
-                } else sc.textContent = "?"; end(); }, () => { sc.textContent = "?"; end(); });
+              busy = true; sc.className = ""; sc.textContent = "\u2026"; note.className = "muted small"; note.textContent = "Listening. Read the whole sentence.";
+              hear(t, "sentence", orb).then((res) => {
+                const r = parse(res), a = r && Number(r.pa.AccuracyScore);
+                if (!r || !isFinite(a)) { sc.textContent = "?"; note.textContent = res && res.errorDetails ? cancelMessage(res) : "I didn't catch that. Tap the sentence and read it again, a little louder."; return; }
+                sc.textContent = String(Math.round(a)); sc.className = band(a);
+                const pa = (q) => q.PronunciationAssessment || {};
+                if (r.words.length) { txt.replaceChildren(); r.words.forEach((q) => { const v = Number(pa(q).AccuracyScore), miss = pa(q).ErrorType === "Omission"; if (pa(q).ErrorType === "Insertion") return; txt.append(el("span", miss ? "bad" : !isFinite(v) || v >= 80 ? "" : v >= 60 ? "mid" : "bad", q.Word), " "); }); }
+                const me = r.words.find((q) => norm(q.Word) === id), mv = me ? Number(pa(me).AccuracyScore) : NaN, missed = r.words.filter((q) => pa(q).ErrorType === "Omission").length;
+                if (me && pa(me).ErrorType === "Omission") { note.className = "small lo"; note.textContent = "I didn't hear \u201C" + w.word + "\u201D. Read the sentence again."; }
+                else if (isFinite(mv)) { note.className = "small " + band(mv); note.textContent = "\u201C" + w.word + "\u201D scored " + Math.round(mv) + " in this sentence." + (missed ? " " + missed + (missed === 1 ? " word was" : " words were") + " not heard." : ""); }
+                else note.textContent = missed ? missed + (missed === 1 ? " word was" : " words were") + " not heard." : "";
+                if (a >= 80 && !(me && pa(me).ErrorType === "Omission")) confetti();
+              }, (err) => { sc.textContent = "?"; note.textContent = cancelMessage({ errorDetails: String(err) }); }).then(() => { busy = false; });
             });
-            d.append(b);
+            d.append(b, note);
           });
           info.append(d);
         }
@@ -695,10 +734,8 @@ th { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: u
         try { speechSynthesis.cancel(); } catch (e) {}
         if (busy) return; busy = true;
         go.disabled = true; out.textContent = "Listening…"; out.className = "";
-        let rec;
-        try { rec = makeRecognizer(w.word); } catch (e) { busy = false; go.disabled = false; out.textContent = "Couldn't start listening."; return; }
-        const end = () => { busy = false; try { rec.close(); } catch (e) {} go.disabled = false; go.textContent = "Try again"; };
-        rec.recognizeOnceAsync((res) => {
+        const end = () => { busy = false; go.disabled = false; go.textContent = "Try again"; };
+        hear(w.word, "", orb).then((res) => {
           const r = parse(res); const a = r && Number(r.pa.AccuracyScore);
           if (!r || !isFinite(a)) out.textContent = res && res.errorDetails ? cancelMessage(res) : "I didn't catch that. Try again, a little louder.";
           else { const sc = Math.round(a); w.tries++; w.last = sc; w.best = Math.max(w.best, sc); w.t = Date.now();
@@ -714,13 +751,13 @@ th { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: u
             } else said.textContent = "";
             if (phs.length && !(w.info && w.info.ipa)) { w.info = makeInfo("/" + phs.map((x) => x.Phoneme).join("") + "/", w.word, w.info && w.info.mean, w.info && w.info.ex); showInfo(w.info); }
             markPractised(id); persist(); const nx = nextDaily(id); if (nx && daily().ids.indexOf(id) >= 0) { done.textContent = "Next word"; done.className = "btn"; go.className = "btn ghost"; }
-            out.className = band(sc); out.textContent = sc + " out of 100. " + (sc >= 80 ? "That's it." : sc >= 60 ? "Close. Listen once more and repeat." : "Not yet. Hear it slowly, then try again."); }
+            if (sc >= 80) confetti(); out.className = band(sc); out.textContent = sc + " out of 100. " + (sc >= 80 ? "That's it." : sc >= 60 ? "Close. Listen once more and repeat." : "Not yet. Hear it slowly, then try again."); }
           end();
         }, (err) => { out.textContent = cancelMessage({ errorDetails: String(err) }); end(); });
       });
       const rm = el("button", "chip", "Remove word"); rm.type = "button"; rm.addEventListener("click", () => { delete S.words[id]; persist(); closeSheet(false); renderWords(); });
       const done = el("button", "btn ghost", "Done"); done.type = "button"; done.addEventListener("click", () => { const nx = done.textContent === "Next word" ? nextDaily(id) : null; closeSheet(false); renderWords(); if (nx) practise(nx); });
-      sh.append(chips, out, sounds, said, go, done, rm);
+      sh.append(chips, out, sounds, said, go, done, rm, orb);
     }, renderWords);
   }
 
