@@ -82,6 +82,35 @@ textarea.field { height: 120px; padding: 12px 16px; font-size: 13px; resize: non
 .timer { font-family: var(--font-display); font-weight: 700; font-size: 44px; line-height: 1; font-variant-numeric: tabular-nums; }
 .status, .today { color: var(--muted); text-align: center; }
 .today { font-size: 14px; } .today b { color: var(--ink); font-weight: 600; }
+.day { gap: 18px; }
+.dayrow { display: grid; grid-template-columns: 1.5fr 1fr 1fr; gap: 10px; align-items: center; }
+.streak { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.flame { width: 42px; height: 52px; flex: none; overflow: visible; }
+.flame .fo { fill: var(--accent); } .flame .fi { fill: var(--mark); }
+.flame.cold .fo { fill: var(--line); } .flame.cold .fi { fill: var(--soft); }
+.flame g { transform-origin: 50% 100%; transform-box: fill-box; }
+.flame:not(.cold) .fo { animation: flick 1.7s ease-in-out infinite alternate; transform-origin: 50% 100%; transform-box: fill-box; }
+.flame:not(.cold) .fi { animation: flick 1.1s ease-in-out infinite alternate-reverse; transform-origin: 50% 100%; transform-box: fill-box; }
+@keyframes flick { from { transform: scale(1, 1) rotate(-1.5deg); } to { transform: scale(.95, 1.06) rotate(2deg); } }
+@media (prefers-reduced-motion: reduce) { .flame .fo, .flame .fi { animation: none !important; } }
+.fig { display: flex; flex-direction: column; min-width: 0; }
+.fig strong { font-family: var(--font-display); font-weight: 700; font-size: 30px; line-height: 1.05; font-variant-numeric: tabular-nums; }
+.fig small { font-size: 12px; color: var(--muted); line-height: 1.3; }
+.weekhead { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.week { height: 104px; }
+.week .bar div { background: var(--soft); }
+.week .bar.did div { background: var(--muted); }
+.week .bar.now div { background: var(--accent); }
+.week .bar em { font-style: normal; font-size: 11px; font-weight: 600; color: var(--muted); }
+.week .bar.now em { color: var(--accent); }
+.brow { display: flex; flex-direction: column; gap: 6px; width: 100%; text-align: left; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 14px 16px; }
+.brow.cur { border-color: var(--ink); }
+.brow div { display: flex; align-items: baseline; gap: 10px; }
+.brow b { font-family: var(--font-display); font-size: 17px; min-width: 0; overflow-wrap: anywhere; }
+.brow em { margin-left: auto; font-style: normal; font-size: 12px; font-weight: 600; color: var(--accent); white-space: nowrap; }
+.brow small { font-size: 13px; color: var(--muted); }
+.brow.cur .meter::after { background: var(--accent); }
+.shelf .chip { align-self: flex-start; }
 .live { background: var(--surface); border: 1px solid var(--line); border-radius: 18px; padding: 16px 18px; font-family: var(--font-word); font-size: 19px; line-height: 1.6; min-height: 96px; max-height: 40vh; overflow-y: auto; }
 .live .ok { color: var(--ink); }
 .live .mid { text-decoration: underline; text-decoration-color: var(--warn); text-decoration-thickness: 2px; text-underline-offset: 4px; }
@@ -105,6 +134,7 @@ label.f { display: flex; flex-direction: column; gap: 6px; font-size: 14px; colo
 .sheet > * { flex-shrink: 0; }
 .sent .mid { text-decoration: underline; text-decoration-color: var(--warn); text-decoration-thickness: 2px; text-underline-offset: 4px; }
 .sent .bad { background: var(--mark); color: var(--mark-ink); border-radius: 3px; padding: 0 3px; }
+.tiles.four { grid-template-columns: repeat(2, 1fr); }
 .wlist { display: flex; flex-direction: column; gap: 8px; }
 .wrow { display: flex; align-items: baseline; gap: 10px; width: 100%; text-align: left; background: var(--surface); border: 1px solid var(--line); border-radius: 14px; padding: 14px 16px; }
 .wrow b { font-family: var(--font-word); font-weight: 500; font-size: 21px; overflow-wrap: anywhere; min-width: 0; }
@@ -146,6 +176,8 @@ th { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: u
       <div class="today" id="today"></div>
       <div class="today" id="goal"></div>
     </div>
+    <div class="card day" id="day" hidden></div>
+    <div class="block shelf" id="shelf" hidden></div>
     <div class="live" id="live" hidden aria-live="off"></div>
     <div class="card" id="setup" hidden>
       <h2>One-time setup</h2>
@@ -178,7 +210,7 @@ th { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: u
 
   /* ---------- state, kept on this device ---------- */
   const S = Object.assign({ key: "", region: "eastus", book: "Atomic Habits", page: 15, total: 264, deadline: "2027-01-27", sessions: [], words: {} }, (() => { try { return JSON.parse(localStorage.getItem(KEY)) || {}; } catch (e) { return {}; } })());
-  const persist = () => { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { toast("Couldn't save on this phone."); } };
+  const persist = () => { syncShelf(); try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { toast("Couldn't save on this phone."); } };
 
   const pad = (n) => String(n).padStart(2, "0");
   const dayKey = (t) => { const d = new Date(t); return d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate()); };
@@ -193,6 +225,63 @@ th { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: u
     if (!days.has(dayKey(t))) t -= DAY;
     while (days.has(dayKey(t))) { n++; t -= DAY; }
     return n;
+  }
+  const pagesOf = (l) => l.reduce((a, s) => a + (s.pagesRead || 0), 0);
+  function flame(cold) {
+    const ns = "http://www.w3.org/2000/svg", svg = document.createElementNS(ns, "svg");
+    svg.setAttribute("viewBox", "0 0 42 52"); svg.setAttribute("class", "flame" + (cold ? " cold" : "")); svg.setAttribute("aria-hidden", "true");
+    const mk = (c, d) => { const o = document.createElementNS(ns, "path"); o.setAttribute("class", c); o.setAttribute("d", d); svg.append(o); };
+    mk("fo", "M22 1c2 9 16 15 16 30a17 17 0 0 1-34 0c0-7 3-12 7-16 0 5 2 8 5 9-1-9 1-17 6-23z");
+    mk("fi", "M21 48a9 9 0 0 0 9-9c0-6-5-9-8-15-1 5-10 8-10 15a9 9 0 0 0 9 9z");
+    return svg;
+  }
+  /* Today at a glance: streak flame, pages and minutes today, and pages for each day of this week. */
+  function renderDay(on) {
+    const box = $("day"); box.replaceChildren(); box.hidden = on || !S.sessions.length; if (box.hidden) return;
+    const now = Date.now(), tk = dayKey(now), todays = S.sessions.filter((s) => dayKey(s.t) === tk), n = streak(), lit = todays.length > 0;
+    const fig = (v, sub) => { const f = el("div", "fig"); f.append(el("strong", null, String(v)), el("small", null, sub)); return f; };
+    const st = el("div", "streak"); st.append(flame(!lit), fig(n, n === 0 ? "Read today to start a streak" : lit ? "day streak" : "Read today to keep it"));
+    const row = el("div", "dayrow"), pt = pagesOf(todays); row.append(st, fig(pt, pt === 1 ? "page today" : "pages today"), fig(mins(todays), "min today"));
+    const ws = weekStart(now), per = [];
+    for (let i = 0; i < 7; i++) { const d = new Date(ws); d.setDate(d.getDate() + i); const k = dayKey(d.getTime()), l = S.sessions.filter((s) => dayKey(s.t) === k); per.push({ k, p: pagesOf(l), did: l.length > 0 }); }
+    const max = Math.max(1, ...per.map((x) => x.p)), total = per.reduce((a, x) => a + x.p, 0);
+    const head = el("div", "weekhead"); head.append(el("span", "label", "This week"), el("span", "small muted", total + (total === 1 ? " page" : " pages")));
+    const bars = el("div", "bars week");
+    per.forEach((x, i) => {
+      const b = el("div", "bar" + (x.k === tk ? " now" : x.did ? " did" : "")), col = el("div");
+      col.style.height = (x.p ? Math.max(10, Math.round((x.p / max) * 100)) : x.did ? 6 : 3) + "%";
+      b.append(el("span", null, x.p ? String(x.p) : ""), col, el("em", null, "MTWTFSS"[i])); bars.append(b);
+    });
+    box.setAttribute("aria-label", n + " day streak. " + pt + " pages and " + mins(todays) + " minutes today. " + total + " pages this week.");
+    box.append(row, head, bars);
+  }
+  /* ---------- the shelf: every book he is reading, with the current one mirrored in S.book, S.page, S.total, S.deadline ---------- */
+  const curBook = () => S.books.find((b) => b.title === S.book);
+  function syncShelf() {
+    if (!Array.isArray(S.books)) S.books = [];
+    let b = curBook(); if (!b) { b = { title: S.book, t: Date.now() }; S.books.push(b); }
+    b.page = S.page; b.total = S.total; b.deadline = S.deadline;
+  }
+  function switchBook(title) {
+    syncShelf(); const b = S.books.find((x) => x.title === title); if (!b) return;
+    S.book = b.title; S.page = b.page || 0; S.total = b.total || 0; S.deadline = b.deadline || ""; persist(); render(); window.scrollTo(0, 0); toast("Now reading " + b.title + ".");
+  }
+  function renderShelf(on) {
+    const box = $("shelf"); box.replaceChildren(); box.hidden = on || !S.key; if (box.hidden) return;
+    syncShelf();
+    const lastT = (b) => S.sessions.reduce((a, s) => (s.book === b.title ? Math.max(a, s.t) : a), b.t || 0);
+    const list = S.books.slice().sort((a, b) => (b.title === S.book) - (a.title === S.book) || lastT(b) - lastT(a));
+    box.append(el("h2", null, list.length > 1 ? "Your books" : "Your book"));
+    for (const b of list) {
+      const cur = b.title === S.book, done = b.total > 0 && b.page >= b.total, m = mins(S.sessions.filter((s) => s.book === b.title));
+      const r = el("button", "brow" + (cur ? " cur" : "")), top = el("div"), bar = el("i", "meter"); r.type = "button";
+      top.append(el("b", null, b.title)); if (done) top.append(el("em", null, "Finished")); else if (cur && list.length > 1) top.append(el("em", null, "Reading now"));
+      bar.style.setProperty("--v", (b.total > 0 ? Math.min(100, Math.round((b.page / b.total) * 100)) : 0) + "%");
+      r.append(top, bar, el("small", null, (b.total > 0 ? "Page " + (b.page || 0) + " of " + b.total : b.page ? "Page " + b.page : "Not started") + " · " + m + " min read aloud"));
+      r.addEventListener("click", () => { if (cur) bookSheet(false); else switchBook(b.title); });
+      box.append(r);
+    }
+    const add = el("button", "chip", "Add a book"); add.type = "button"; add.addEventListener("click", () => bookSheet(true)); box.append(add);
   }
   let toastTimer;
   function toast(m) { const t = $("toast"); t.textContent = m; t.hidden = false; clearTimeout(toastTimer); toastTimer = setTimeout(() => { t.hidden = true; }, 4000); }
@@ -228,7 +317,7 @@ th { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: u
     try {
       const j = JSON.parse(result.properties.getProperty(SDK().PropertyId.SpeechServiceResponse_JsonResult));
       const n = j.NBest && j.NBest[0]; if (!n) return null;
-      return { pa: n.PronunciationAssessment || {}, words: n.Words || [], dur: Number(j.Duration) || 0 };
+      return { pa: n.PronunciationAssessment || {}, words: n.Words || [], dur: Number(j.Duration) || 0, off: Number(j.Offset) || 0 };
     } catch (e) { return null; }
   }
   const cancelMessage = (e) => { const d = String((e && e.errorDetails) || ""); return /401|403|auth|subscription|key/i.test(d) ? "Azure refused the key. Check the key and region in setup." : /quota|429/i.test(d) ? "Your free Azure allowance is used up for now." : /microphone|permission|NotAllowed/i.test(d) ? "The microphone is blocked. Allow it in Safari's settings for this site." : "Listening stopped. " + d.slice(0, 120); };
@@ -309,6 +398,7 @@ th { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: u
       sess.flu += (Number(r.pa.FluencyScore) || 0) * k; sess.pron += (Number(r.pa.PronScore) || 0) * k;
       if (isFinite(Number(r.pa.ProsodyScore))) { sess.pro += Number(r.pa.ProsodyScore) * k; sess.proN += k; }
       sess.dur += r.dur;
+      if (sess.first == null) sess.first = r.off; sess.end = r.off + r.dur;
       live.scrollTop = live.scrollHeight;
     };
     rec.canceled = (s, e) => { if (sess && e.errorDetails) { toast(cancelMessage(e)); stop(true); } };
@@ -330,7 +420,7 @@ th { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: u
     const seconds = Math.round((Date.now() - s.t) / 1000);
     if (seconds < MIN_SECONDS || s.n < 10) { toast("Too short to grade. Read for at least " + MIN_SECONDS + " seconds."); persist(); return; }
     const r = { t: s.t, seconds, book: S.book, words: s.n, acc: Math.round(s.accSum / s.n), flu: Math.round(s.flu / s.n), pron: Math.round(s.pron / s.n),
-      pro: s.proN ? Math.round(s.pro / s.proN) : null, wpm: s.dur ? Math.round(s.n / (s.dur / 600000000)) : Math.round(s.n / (seconds / 60)) };
+      pro: s.proN ? Math.round(s.pro / s.proN) : null, wpm: s.end > s.first ? Math.round(s.n / ((s.end - s.first) / 600000000)) : s.dur ? Math.round(s.n / (s.dur / 600000000)) : Math.round(s.n / (seconds / 60)) };
     const seen = new Set(), low = s.low.sort((a, b) => a.a - b.a).filter((x) => { const k = norm(x.w); if (k.length < 4 || seen.has(k)) return false; seen.add(k); return true; }).slice(0, 6);
     let saved = false;
     const save = (page) => {
@@ -342,11 +432,11 @@ th { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: u
     openSheet((sh) => {
       sh.append(el("h2", "center", S.sessions.length ? "Your grade" : "Your benchmark"));
       sh.append(el("div", "label center", "Pronunciation"), gauge(r.pron, band(r.pron)), el("p", "center", verdict(r.pron)));
-      const tiles = el("div", "tiles");
+      const tiles = el("div", "tiles" + (r.pro != null ? " four" : ""));
       const tile = (l, v, sub) => { const t = el("div", "tile"), m = el("i", "meter"); m.style.setProperty("--v", Math.min(100, l === "Pace" ? v / 2 : v) + "%"); t.append(el("small", null, l), el("strong", null, String(v)), m, el("small", null, sub)); return t; };
-      tiles.append(tile("Accuracy", r.acc, "sounds said right"), tile("Fluency", r.flu, "smooth, few stalls"), r.pro != null ? tile("Rhythm", r.pro, "stress and melody") : tile("Pace", r.wpm, "words a minute"));
+      tiles.append(tile("Accuracy", r.acc, "sounds said right"), tile("Fluency", r.flu, "smooth, few stalls")); if (r.pro != null) tiles.append(tile("Rhythm", r.pro, "stress and melody")); tiles.prepend(tile("Pace", r.wpm, "words a minute, pauses included"));
       sh.append(tiles);
-      if (r.pro != null) sh.append(el("p", "muted small", "Pace: " + r.wpm + " words a minute. Fluent adults read aloud at roughly 150 to 180."));
+      sh.append(el("p", "muted small", "Fluent adults read aloud at roughly 150 to 180 words a minute."));
       if (low.length) { sh.append(el("p", "small", "Added to your practice list: " + low.map((x) => x.w.toLowerCase()).join(", ") + ".")); }
       const lab = el("label", "f", "What page are you on now?");
       const inp = el("input", "field"); inp.id = "finishPage"; inp.type = "number"; inp.inputMode = "numeric"; inp.min = "1"; inp.max = "5000"; inp.value = String(S.page || ""); lab.append(inp);
@@ -539,18 +629,26 @@ th { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: u
   }
 
   /* ---------- book and goal ---------- */
-  function bookSheet() {
+  function bookSheet(isNew) {
     openSheet((sh) => {
-      sh.append(el("h2", null, "Your book and goal"));
+      sh.append(el("h2", null, isNew ? "Add a book" : "Your book and goal"));
       const mk = (label, id, type, val) => { const l = el("label", "f", label); const i = el("input", "field"); i.id = id; i.type = type; if (type === "number") i.inputMode = "numeric"; i.value = val == null ? "" : String(val); l.append(i); sh.append(l); return i; };
-      const t = mk("Book title", "bTitle", "text", S.book), p = mk("Page you're on", "bPage", "number", S.page || ""), tot = mk("Last page of the book", "bTotal", "number", S.total || ""), dl = mk("Finish by", "bDead", "date", S.deadline);
+      const t = mk("Book title", "bTitle", "text", isNew ? "" : S.book), p = mk("Page you're on", "bPage", "number", isNew ? 1 : S.page || ""), tot = mk("Last page of the book", "bTotal", "number", isNew ? "" : S.total || ""), dl = mk("Finish by", "bDead", "date", isNew ? "" : S.deadline);
       const b = el("button", "btn", "Save"); b.type = "button";
-      b.addEventListener("click", () => { S.book = t.value.trim().slice(0, 120) || S.book; S.page = Math.max(0, parseInt(p.value, 10) || 0); S.total = Math.max(0, parseInt(tot.value, 10) || 0); S.deadline = /^\d{4}-\d{2}-\d{2}$/.test(dl.value) ? dl.value : ""; persist(); closeSheet(false); render(); });
+      b.addEventListener("click", () => {
+        const nt = t.value.trim().slice(0, 120);
+        if (isNew) { if (!nt) { toast("Type the book's title."); return; } syncShelf(); if (S.books.some((x) => x.title === nt)) { closeSheet(false); switchBook(nt); return; } S.book = nt; }
+        else if (nt && nt !== S.book && !S.books.some((x) => x.title === nt)) { const c = curBook(); if (c) c.title = nt; S.sessions.forEach((x) => { if (x.book === S.book) x.book = nt; }); S.book = nt; }
+        S.page = Math.max(0, parseInt(p.value, 10) || 0); S.total = Math.max(0, parseInt(tot.value, 10) || 0); S.deadline = /^\d{4}-\d{2}-\d{2}$/.test(dl.value) ? dl.value : ""; persist(); closeSheet(false); render(); });
       const k = el("button", "btn ghost", "Change Azure key"); k.type = "button"; k.addEventListener("click", () => { closeSheet(false); $("setup").hidden = false; $("keyInput").value = ""; $("regionInput").value = S.region; });
-      sh.append(b, k);
+      sh.append(b);
+      if (!isNew) {
+        sh.append(k);
+        if (S.books.length > 1) { const rm = el("button", "chip", "Remove this book"); rm.type = "button"; rm.addEventListener("click", () => { if (!confirm("Remove " + S.book + " from your books? Your reading history stays.")) return; const gone = S.book; S.books = S.books.filter((x) => x.title !== gone); closeSheet(false); const n = S.books[0]; S.book = n.title; S.page = n.page || 0; S.total = n.total || 0; S.deadline = n.deadline || ""; persist(); render(); }); sh.append(rm); }
+      }
     });
   }
-  $("bookBtn").addEventListener("click", () => { if (!sess) bookSheet(); });
+  $("bookBtn").addEventListener("click", () => { if (!sess) bookSheet(false); });
   $("regionShow").addEventListener("click", () => { $("regionRow").hidden = false; $("regionShow").hidden = true; $("regionInput").focus(); });
   $("restoreOpen").addEventListener("click", restoreSheet);
   $("keySave").addEventListener("click", () => {
@@ -568,8 +666,8 @@ th { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: u
     $("status").textContent = on ? "Listening. Words that need work are marked." : S.key ? "Tap the button, then read out loud." : "Add your Azure key below to start.";
     const b = $("bookBtn"); b.replaceChildren(el("b", null, S.book)); if (S.page) b.append(el("span", null, "page " + S.page)); b.append(el("u", null, "change"));
     const t = $("today"); t.replaceChildren();
-    if (S.sessions.length) { const wk = weekStart(Date.now()), n = streak(); t.append(el("b", null, mins(S.sessions.filter((s) => s.t >= wk)) + " min"), " this week · ", el("b", null, n + (n === 1 ? " day" : " days")), " in a row"); }
-    else t.textContent = "Your first read sets your benchmark.";
+    t.hidden = S.sessions.length > 0; renderDay(on); renderShelf(on);
+    if (!t.hidden) t.textContent = "Your first read sets your benchmark.";
     const g = $("goal"); g.replaceChildren();
     if (S.deadline && S.total) {
       const end = new Date(S.deadline + "T23:59:59"), days = Math.ceil((end.getTime() - Date.now()) / DAY), when = end.toLocaleDateString(undefined, { month: "short", day: "numeric" });
@@ -605,6 +703,10 @@ th { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: u
     recent.forEach((s, i) => { const b = el("div", "bar" + (i === recent.length - 1 ? " now" : "")); b.append(el("span", null, String(s.pron))); const x = el("div"); x.style.height = Math.max(3, s.pron) + "%"; b.append(x); bars.append(b); });
     blk.append(bars, el("p", "muted small", "Scores are out of 100, judged against American English, the closest model to Canadian speech."));
     box.append(blk);
+    const pblk = el("div", "block"), pbars = el("div", "bars"); pblk.append(el("h2", null, "Pace, read by read"));
+    recent.forEach((s, i) => { const b = el("div", "bar" + (i === recent.length - 1 ? " now" : "")); b.append(el("span", null, String(s.wpm))); const x = el("div"); x.style.height = Math.max(3, Math.min(100, s.wpm / 2)) + "%"; b.append(x); pbars.append(b); });
+    pblk.append(pbars, el("p", "muted small", "Words a minute, pauses included. Fluent adults read aloud at roughly 150 to 180."));
+    box.append(pblk);
     const tb = el("table"), hd = el("tr"); ["Date", "Min", "Pron.", "Acc.", "Flu.", "Pace"].forEach((h) => hd.append(el("th", null, h))); tb.append(hd);
     S.sessions.slice(-12).reverse().forEach((s) => { const tr = el("tr"); [new Date(s.t).toLocaleDateString(undefined, { month: "short", day: "numeric" }), Math.max(1, Math.round(s.seconds / 60)), s.pron, s.acc, s.flu, s.wpm].forEach((v) => tr.append(el("td", null, String(v)))); tb.append(tr); });
     const tw = el("div", "tablewrap"); tw.append(tb); box.append(tw, transferBlock());
