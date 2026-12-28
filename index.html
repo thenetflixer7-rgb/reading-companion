@@ -111,6 +111,13 @@ textarea.field { height: 120px; padding: 12px 16px; font-size: 13px; resize: non
 .brow small { font-size: 13px; color: var(--muted); }
 .brow.cur .meter::after { background: var(--accent); }
 .shelf .chip { align-self: flex-start; }
+.calhead { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.calhead .chip { width: 40px; padding: 0; font-size: 18px; }
+.cal { display: grid; grid-template-columns: repeat(7, 1fr); row-gap: 8px; justify-items: center; }
+.cal small { font-size: 11px; font-weight: 600; color: var(--muted); letter-spacing: .06em; }
+.cal button, .cal span { width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; font-size: 15px; font-variant-numeric: tabular-nums; background: none; border: 2px solid transparent; padding: 0; color: var(--muted); }
+.cal button { border-color: var(--accent); color: var(--ink); font-weight: 600; }
+.cal .tod { background: var(--soft); color: var(--ink); font-weight: 600; }
 .live { background: var(--surface); border: 1px solid var(--line); border-radius: 18px; padding: 16px 18px; font-family: var(--font-word); font-size: 19px; line-height: 1.6; min-height: 96px; max-height: 40vh; overflow-y: auto; }
 .live .ok { color: var(--ink); }
 .live .mid { text-decoration: underline; text-decoration-color: var(--warn); text-decoration-thickness: 2px; text-underline-offset: 4px; }
@@ -688,6 +695,38 @@ th { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: u
     for (const w of list.slice(0, 60)) { const r = el("button", "wrow"); r.type = "button"; r.append(el("b", null, w.word)); if (w.tries > 1 && w.last - w.worst >= 10) r.append(el("span", "muted small", "was " + w.worst)); r.append(el("em", band(w.last), String(w.last))); r.addEventListener("click", () => practise(norm(w.word))); wl.append(r); }
     box.append(wl);
   }
+  /* A month at a glance: days he read are circled. Tap one for that day's reads. */
+  let calShift = 0;
+  function calendar() {
+    const blk = el("div", "block"), now = new Date(), first = new Date(now.getFullYear(), now.getMonth() + calShift, 1), tk = dayKey(Date.now());
+    const by = {}; S.sessions.forEach((x) => { const k = dayKey(x.t); (by[k] || (by[k] = [])).push(x); });
+    const head = el("div", "calhead"), nav = (txt, lab, d, off) => { const b = el("button", "chip", txt); b.type = "button"; b.setAttribute("aria-label", lab); b.disabled = off; if (off) b.style.opacity = ".35"; b.addEventListener("click", () => { calShift += d; renderProgress(); }); return b; };
+    const earliest = S.sessions.length ? new Date(S.sessions[0].t) : now, atStart = first <= new Date(earliest.getFullYear(), earliest.getMonth(), 1);
+    head.append(nav("\u2039", "Previous month", -1, atStart), el("h2", null, first.toLocaleDateString(undefined, { month: "long", year: "numeric" })), nav("\u203A", "Next month", 1, calShift >= 0));
+    const grid = el("div", "cal"); "MTWTFSS".split("").forEach((d) => grid.append(el("small", null, d)));
+    for (let i = (first.getDay() + 6) % 7; i > 0; i--) grid.append(el("span"));
+    const days = new Date(first.getFullYear(), first.getMonth() + 1, 0).getDate(); let n = 0;
+    for (let d = 1; d <= days; d++) {
+      const t = new Date(first.getFullYear(), first.getMonth(), d).getTime(), k = dayKey(t), l = by[k];
+      const c = el(l ? "button" : "span", k === tk ? "tod" : null, String(d));
+      if (l) { n++; c.type = "button"; c.setAttribute("aria-label", new Date(t).toLocaleDateString(undefined, { month: "long", day: "numeric" }) + ", read"); c.addEventListener("click", () => daySheet(t, l)); }
+      grid.append(c);
+    }
+    blk.append(head, grid, el("p", "muted small", n ? "You read on " + n + (n === 1 ? " day" : " days") + " this month. Tap a circled day to see it." : "No reads this month."));
+    return blk;
+  }
+  function daySheet(t, list) {
+    openSheet((sh) => {
+      const avg = (f) => Math.round(list.reduce((a, x) => a + (x[f] || 0), 0) / list.length), pg = pagesOf(list);
+      sh.append(el("div", "label", new Date(t).toLocaleDateString(undefined, { weekday: "long" })), el("h2", null, new Date(t).toLocaleDateString(undefined, { month: "long", day: "numeric" })));
+      const tile = (l, v, sub) => { const x = el("div", "tile"); x.append(el("small", null, l), el("strong", null, String(v)), el("small", null, sub)); return x; };
+      const a = el("div", "tiles"); a.append(tile("Minutes", Math.max(1, mins(list)), "read aloud"), tile("Pages", pg, "read"), tile("Reads", list.length, list.length === 1 ? "session" : "sessions"));
+      const b = el("div", "tiles four"); b.append(tile("Pronunciation", avg("pron"), "out of 100"), tile("Pace", avg("wpm"), "words a minute"), tile("Accuracy", avg("acc"), "sounds said right"), tile("Fluency", avg("flu"), "smooth, few stalls"));
+      const books = Array.from(new Set(list.map((x) => x.book).filter(Boolean)));
+      sh.append(a, b); if (books.length) sh.append(el("p", "muted small", books.join(", ")));
+      const done = el("button", "btn", "Back"); done.type = "button"; done.addEventListener("click", () => closeSheet(false)); sh.append(done);
+    });
+  }
   function renderProgress() {
     const box = $("progressBody"); box.replaceChildren();
     if (!S.sessions.length) { box.append(el("div", "empty", "Read out loud once and your benchmark appears here: pronunciation, accuracy, fluency and pace."), transferBlock()); return; }
@@ -707,9 +746,7 @@ th { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: u
     recent.forEach((s, i) => { const b = el("div", "bar" + (i === recent.length - 1 ? " now" : "")); b.append(el("span", null, String(s.wpm))); const x = el("div"); x.style.height = Math.max(3, Math.min(100, s.wpm / 2)) + "%"; b.append(x); pbars.append(b); });
     pblk.append(pbars, el("p", "muted small", "Words a minute, pauses included. Fluent adults read aloud at roughly 150 to 180."));
     box.append(pblk);
-    const tb = el("table"), hd = el("tr"); ["Date", "Min", "Pron.", "Acc.", "Flu.", "Pace"].forEach((h) => hd.append(el("th", null, h))); tb.append(hd);
-    S.sessions.slice(-12).reverse().forEach((s) => { const tr = el("tr"); [new Date(s.t).toLocaleDateString(undefined, { month: "short", day: "numeric" }), Math.max(1, Math.round(s.seconds / 60)), s.pron, s.acc, s.flu, s.wpm].forEach((v) => tr.append(el("td", null, String(v)))); tb.append(tr); });
-    const tw = el("div", "tablewrap"); tw.append(tb); box.append(tw, transferBlock());
+    box.append(calendar(), transferBlock());
   }
   document.querySelectorAll(".tabs button").forEach((b) => b.addEventListener("click", () => {
     document.querySelectorAll(".tabs button").forEach((x) => x.removeAttribute("aria-current")); b.setAttribute("aria-current", "page");

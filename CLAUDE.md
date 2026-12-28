@@ -27,6 +27,7 @@ He wants to direct, not do technical work. Keep his involvement to one-line appr
 - Progress tab: benchmark versus latest score, bar chart of recent reads, minutes this week, streak, session table.
 - Read tab, under the button: streak flame, pages and minutes today, pages for each day of this week, and a shelf of his books (tap to switch, add a book). Several books live in `S.books`; the current one is mirrored in `S.book`, `S.page`, `S.total`, `S.deadline`.
 - Pace is a headline tile on the grade sheet and has its own chart on Progress. It counts from first word to last word, pauses included.
+- Progress tab ends with a month calendar instead of a session table: read days are circled, tap one for that day's numbers. He dislikes dense rows of dates.
 - Book and goal: Atomic Habits, on page 15, last page 264, finish by 2027-01-27, shown as pages a day.
 - Azure key and region are pasted once in the app and stored in localStorage only. All history is in localStorage.
 
