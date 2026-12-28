@@ -132,6 +132,9 @@ textarea.field { height: 120px; padding: 12px 16px; font-size: 13px; resize: non
 .grp summary::after { content: "\203A"; margin-left: auto; color: var(--muted); font-size: 22px; line-height: 1; transition: transform .2s ease; }
 .grp[open] summary::after { transform: rotate(90deg); }
 .grp .wlist { margin-top: 8px; }
+.snap { display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center; }
+.snap .chips { justify-content: center; }
+.take { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 6px; }
 .live { background: var(--surface); border: 1px solid var(--line); border-radius: 18px; padding: 16px 18px; font-family: var(--font-word); font-size: 19px; line-height: 1.6; min-height: 96px; max-height: 40vh; overflow-y: auto; }
 .live .ok { color: var(--ink); }
 .live .mid { text-decoration: underline; text-decoration-color: var(--warn); text-decoration-thickness: 2px; text-underline-offset: 4px; }
@@ -196,6 +199,8 @@ th { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: u
       <div class="status" id="status">Tap the button, then read out loud.</div>
       <div class="today" id="today"></div>
       <div class="today" id="goal"></div>
+      <div class="snap" id="snap" hidden></div>
+      <input type="file" id="snapInput" accept="image/*" capture="environment" hidden>
     </div>
     <div class="card day" id="day" hidden></div>
     <div class="block shelf" id="shelf" hidden></div>
@@ -317,18 +322,18 @@ th { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: u
 
   /* ---------- Azure pronunciation assessment ---------- */
   const SDK = () => window.SpeechSDK;
-  function makeRecognizer(referenceText, stream) {
+  function makeRecognizer(referenceText, stream, long) {
     const sdk = SDK();
     const cfg = sdk.SpeechConfig.fromSubscription(S.key, S.region);
     cfg.speechRecognitionLanguage = "en-US";
-    if (referenceText) { try { cfg.setProperty(sdk.PropertyId.Speech_SegmentationSilenceTimeoutMs, "500"); cfg.setProperty(sdk.PropertyId.SpeechServiceConnection_EndSilenceTimeoutMs, "500"); } catch (e) {} }
+    if (referenceText && !long) { try { cfg.setProperty(sdk.PropertyId.Speech_SegmentationSilenceTimeoutMs, "500"); cfg.setProperty(sdk.PropertyId.SpeechServiceConnection_EndSilenceTimeoutMs, "500"); } catch (e) {} }
     let audio = null;
     if (stream) { try { audio = sdk.AudioConfig.fromStreamInput(stream); } catch (e) { audio = null; } }
     const rec = new sdk.SpeechRecognizer(cfg, audio || sdk.AudioConfig.fromDefaultMicrophoneInput());
     let pa = null;
-    if (referenceText) { try { pa = sdk.PronunciationAssessmentConfig.fromJSON(JSON.stringify({ referenceText, gradingSystem: "HundredMark", granularity: "Phoneme", phonemeAlphabet: "IPA", nBestPhonemeCount: 3 })); } catch (e) { pa = null; } }
+    if (referenceText && !long) { try { pa = sdk.PronunciationAssessmentConfig.fromJSON(JSON.stringify({ referenceText, gradingSystem: "HundredMark", granularity: "Phoneme", phonemeAlphabet: "IPA", nBestPhonemeCount: 3 })); } catch (e) { pa = null; } }
     if (!pa) {
-      pa = new sdk.PronunciationAssessmentConfig(referenceText || "", sdk.PronunciationAssessmentGradingSystem.HundredMark, referenceText ? sdk.PronunciationAssessmentGranularity.Phoneme : sdk.PronunciationAssessmentGranularity.Word, false);
+      pa = new sdk.PronunciationAssessmentConfig(referenceText || "", sdk.PronunciationAssessmentGradingSystem.HundredMark, referenceText && !long ? sdk.PronunciationAssessmentGranularity.Phoneme : sdk.PronunciationAssessmentGranularity.Word, !!long);
       try { if (typeof pa.enableProsodyAssessment === "function") pa.enableProsodyAssessment(); else pa.enableProsodyAssessment = true; } catch (e) {}
     }
     pa.applyTo(rec);
@@ -342,6 +347,65 @@ th { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: u
     } catch (e) { return null; }
   }
   const cancelMessage = (e) => { const d = String((e && e.errorDetails) || ""); return /401|403|auth|subscription|key/i.test(d) ? "Azure refused the key. Check the key and region in setup." : /quota|429/i.test(d) ? "Your free Azure allowance is used up for now." : /microphone|permission|NotAllowed/i.test(d) ? "The microphone is blocked. Allow it in Safari's settings for this site." : "Listening stopped. " + d.slice(0, 120); };
+
+  /* ---------- snap the page: a photo gives the app the real words, a summary, the page number and the book ---------- */
+  const PAGE_API = "https://reading-companion-reader.netlify.app/api/page";
+  let page = null, snapping = false;
+  function shrink(file) {
+    return new Promise((ok, no) => {
+      const url = URL.createObjectURL(file), img = new Image();
+      img.onload = () => { try { const k = Math.min(1, 1800 / Math.max(img.naturalWidth, img.naturalHeight)), c = document.createElement("canvas"); c.width = Math.round(img.naturalWidth * k); c.height = Math.round(img.naturalHeight * k); c.getContext("2d").drawImage(img, 0, 0, c.width, c.height); URL.revokeObjectURL(url); ok(c.toDataURL("image/jpeg", 0.82).split(",")[1]); } catch (e) { no(e); } };
+      img.onerror = () => { URL.revokeObjectURL(url); no(new Error("image")); };
+      img.src = url;
+    });
+  }
+  async function snap(file) {
+    if (snapping || sess) return; snapping = true; renderSnap(false);
+    try {
+      const b64 = await shrink(file);
+      const res = await fetch(PAGE_API, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ images: [b64], book: S.book }) });
+      const d = await res.json().catch(() => ({}));
+      if (res.status === 503) toast("The page reader isn't switched on yet.");
+      else if (res.status === 429) toast("Too many pages at once. Wait a minute and try again.");
+      else if (!res.ok) toast("Couldn't read that photo. Try again.");
+      else if (!d.readable || !String(d.text || "").trim()) toast("I couldn't read that. Hold the phone flat over the page, in good light, and try again.");
+      else {
+        if (!page) page = { text: "", sum: [], take: [], first: null, last: null, n: 0, book: null };
+        page.text = (page.text + " " + String(d.text)).trim(); page.n++;
+        if (d.summary) page.sum.push(String(d.summary).slice(0, 600));
+        (d.takeaways || []).forEach((t) => { if (page.take.length < 5) page.take.push(String(t).slice(0, 240)); });
+        if (d.page_first > 0 && (page.first == null || d.page_first < page.first)) page.first = d.page_first;
+        if (d.page_last > 0 && (page.last == null || d.page_last > page.last)) page.last = d.page_last;
+        const title = String(d.book_title || "").trim().slice(0, 120);
+        if (title && norm(title) !== norm(S.book)) page.book = { title, author: String(d.book_author || "").trim().slice(0, 80) };
+      }
+    } catch (e) { toast("Couldn't reach the page reader. Check your connection."); }
+    snapping = false; renderSnap(!!sess);
+  }
+  $("snapInput").addEventListener("change", (e) => { const f = e.target.files && e.target.files[0]; e.target.value = ""; if (f) snap(f); });
+  function renderSnap(on) {
+    const box = $("snap"); box.replaceChildren(); box.hidden = on || !S.key; if (box.hidden) return;
+    const chip = (txt, fn) => { const b = el("button", "chip", txt); b.type = "button"; b.addEventListener("click", fn); return b; }, pick = () => $("snapInput").click();
+    if (snapping) { box.append(el("p", "muted small", "Reading the page\u2026")); return; }
+    if (!page) { box.append(chip("Snap the page first", pick), el("p", "muted small", "Optional. A photo lets the app grade you on the real words and sum up what you read.")); return; }
+    const words = page.text.split(/\s+/).length, row = el("div", "chips");
+    box.append(el("p", "small", "Page ready: " + words + " words" + (page.last ? ", up to page " + page.last : "") + ". Now tap the button and read it."));
+    row.append(chip("Add the next page", pick), chip("Clear", () => { page = null; renderSnap(false); }));
+    if (page.book) { const b = page.book; row.append(chip("This looks like " + b.title + ". Switch?", () => { page.book = null; if (S.books.some((x) => x.title === b.title)) switchBook(b.title); else { syncShelf(); S.book = b.title; S.page = page.first || 1; S.total = 0; S.deadline = ""; persist(); render(); toast("Added " + b.title + " to your books."); } })); }
+    box.append(row);
+  }
+  /* Line up the words on the page with the words he said (longest common run), to find what he skipped or changed. */
+  function alignPage(refText, said) {
+    const shown = refText.split(/\s+/).filter((w) => norm(w)), ref = shown.map(norm), n = ref.length, m = said.length;
+    if (!n || !m || n * m > 6000000) return null;
+    const W = m + 1, dp = new Uint16Array((n + 1) * W);
+    for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) dp[i * W + j] = ref[i] === said[j] ? dp[(i + 1) * W + j + 1] + 1 : Math.max(dp[(i + 1) * W + j], dp[i * W + j + 1]);
+    const hit = new Uint8Array(n); let i = 0, j = 0, first = -1, last = -1, got = 0;
+    while (i < n && j < m) { if (ref[i] === said[j]) { hit[i] = 1; got++; if (first < 0) first = i; last = i; i++; j++; } else if (dp[(i + 1) * W + j] >= dp[i * W + j + 1]) i++; else j++; }
+    if (first < 0) return null;
+    const skipped = []; for (let k = first; k <= last; k++) if (!hit[k]) skipped.push(shown[k].replace(/^[^A-Za-z']+|[^A-Za-z']+$/g, "").toLowerCase());
+    return { skipped, match: got / (last - first + 1), cover: (last + 1) / n, heard: got / m };
+  }
 
   /* ---------- reading session ---------- */
   let sess = null, tick = null, wake = null, starting = false, vizRaf = 0;
@@ -399,8 +463,9 @@ th { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: u
   function begin(stream, ac) {
     starting = false;
     let rec;
-    try { rec = makeRecognizer("", stream); } catch (e) { if (stream) stream.getTracks().forEach((t) => t.stop()); toast("Couldn't start listening. Check the key and region."); return; }
-    sess = { t: Date.now(), rec, stream, ac, n: 0, accSum: 0, flu: 0, pro: 0, proN: 0, pron: 0, dur: 0, low: [] };
+    const ref = page && page.text ? page.text : "";
+    try { rec = makeRecognizer(ref, stream, !!ref); } catch (e) { if (stream) stream.getTracks().forEach((t) => t.stop()); toast("Couldn't start listening. Check the key and region."); return; }
+    sess = { t: Date.now(), rec, stream, ac, n: 0, accSum: 0, flu: 0, pro: 0, proN: 0, pron: 0, dur: 0, low: [], ref, said: [], page: ref ? page : null };
     if (stream && ac) { try { const an = ac.createAnalyser(); an.fftSize = 256; an.smoothingTimeConstant = 0.75; ac.createMediaStreamSource(stream).connect(an); if (ac.state === "suspended") ac.resume(); vizLoop(an); } catch (e) {} }
     const live = $("live"); live.replaceChildren(); live.hidden = false;
     const part = el("span", "part"); live.append(part);
@@ -410,8 +475,8 @@ th { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: u
       const r = parse(e.result); if (!r || !r.words.length || !sess) return;
       for (const w of r.words) {
         const a = Number(w.PronunciationAssessment && w.PronunciationAssessment.AccuracyScore);
-        if (!isFinite(a)) continue;
-        sess.n++; sess.accSum += a;
+        if (!isFinite(a) || (w.PronunciationAssessment.ErrorType === "Omission")) continue;
+        sess.n++; sess.accSum += a; sess.said.push(norm(w.Word));
         const sp = el("span", a >= 80 ? "ok" : a >= 60 ? "mid" : "bad", w.Word + " "); live.insertBefore(sp, part);
         if (a < 60) { sess.low.push({ w: w.Word, a }); addWordStat(w.Word, a); }
       }
@@ -422,8 +487,9 @@ th { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: u
       if (sess.first == null) sess.first = r.off; sess.end = r.off + r.dur;
       live.scrollTop = live.scrollHeight;
     };
-    rec.canceled = (s, e) => { if (sess && e.errorDetails) { toast(cancelMessage(e)); stop(true); } };
-    rec.startContinuousRecognitionAsync(() => { render(); }, (err) => { toast(cancelMessage({ errorDetails: String(err) })); stop(true); });
+    const failed = (m) => { const hadRef = sess && sess.ref; stop(true); if (hadRef) { page = null; render(); toast("Listening against the page photo failed, so I cleared it. Tap the button to read without it."); } else toast(m); };
+    rec.canceled = (s, e) => { if (sess && e.errorDetails) failed(cancelMessage(e)); };
+    rec.startContinuousRecognitionAsync(() => { render(); }, (err) => { failed(cancelMessage({ errorDetails: String(err) })); });
     tick = setInterval(renderTimer, 500);
     try { if (navigator.wakeLock) navigator.wakeLock.request("screen").then((l) => { wake = l; }).catch(() => {}); } catch (e) {}
     render();
@@ -443,6 +509,10 @@ th { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: u
     const r = { t: s.t, seconds, book: S.book, words: s.n, acc: Math.round(s.accSum / s.n), flu: Math.round(s.flu / s.n), pron: Math.round(s.pron / s.n),
       pro: s.proN ? Math.round(s.pro / s.proN) : null, wpm: s.end > s.first ? Math.round(s.n / ((s.end - s.first) / 600000000)) : s.dur ? Math.round(s.n / (s.dur / 600000000)) : Math.round(s.n / (seconds / 60)) };
     const seen = new Set(), low = s.low.sort((a, b) => a.a - b.a).filter((x) => { const k = norm(x.w); if (k.length < 4 || seen.has(k)) return false; seen.add(k); return true; }).slice(0, 6);
+    const pg = s.page, al = s.ref ? alignPage(s.ref, s.said) : null, fits = al && al.match >= 0.5 && al.heard >= 0.5;
+    if (pg) { if (pg.sum.length) r.sum = pg.sum.join(" ").slice(0, 900); if (pg.take.length) r.take = pg.take.slice(0, 5); if (fits) r.skip = al.skipped.length; }
+    const nextPage = pg && pg.last ? pg.last + (fits && al.cover > 0.8 ? 1 : 0) : 0;
+    page = null;
     let saved = false;
     const save = (page) => {
       if (saved) return; saved = true;
@@ -458,9 +528,14 @@ th { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: u
       tiles.append(tile("Accuracy", r.acc, "sounds said right"), tile("Fluency", r.flu, "smooth, few stalls")); if (r.pro != null) tiles.append(tile("Rhythm", r.pro, "stress and melody")); tiles.prepend(tile("Pace", r.wpm, "words a minute, pauses included"));
       sh.append(tiles);
       sh.append(el("p", "muted small", "Fluent adults read aloud at roughly 150 to 180 words a minute."));
+      if (pg) {
+        if (fits) sh.append(el("p", "small", al.skipped.length ? "Checked against your page. Skipped or changed: " + al.skipped.slice(0, 10).join(", ") + (al.skipped.length > 10 ? " and " + (al.skipped.length - 10) + " more" : "") + "." : "Checked against your page. You said every word."));
+        else sh.append(el("p", "muted small", "What you read didn't line up with the page photo, so this read was graded on its own."));
+        if (r.sum) { const blk = el("div", "block"); blk.append(el("h2", null, "What you just read"), el("p", null, r.sum)); if (r.take) { const ul = el("ul", "take"); r.take.forEach((t) => ul.append(el("li", null, t))); blk.append(ul); } sh.append(blk); }
+      }
       if (low.length) { sh.append(el("p", "small", "Added to your practice list: " + low.map((x) => x.w.toLowerCase()).join(", ") + ".")); }
       const lab = el("label", "f", "What page are you on now?");
-      const inp = el("input", "field"); inp.id = "finishPage"; inp.type = "number"; inp.inputMode = "numeric"; inp.min = "1"; inp.max = "5000"; inp.value = String(S.page || ""); lab.append(inp);
+      const inp = el("input", "field"); inp.id = "finishPage"; inp.type = "number"; inp.inputMode = "numeric"; inp.min = "1"; inp.max = "5000"; inp.value = String(nextPage > S.page ? nextPage : S.page || ""); lab.append(inp);
       const b = el("button", "btn", "Save"); b.type = "button"; b.addEventListener("click", () => save(Math.min(5000, Math.max(0, parseInt(inp.value, 10) || 0))));
       sh.append(lab, b);
     }, () => save(0));
@@ -684,10 +759,10 @@ th { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: u
     const on = !!sess;
     $("recBtn").setAttribute("aria-pressed", on ? "true" : "false"); $("recBtn").setAttribute("aria-label", on ? "Stop reading" : "Start reading");
     renderTimer();
-    $("status").textContent = on ? "Listening. Words that need work are marked." : S.key ? "Tap the button, then read out loud." : "Add your Azure key below to start.";
+    $("status").textContent = on ? (sess.ref ? "Listening against your page. Words that need work are marked." : "Listening. Words that need work are marked.") : S.key ? "Tap the button, then read out loud." : "Add your Azure key below to start.";
     const b = $("bookBtn"); b.replaceChildren(el("b", null, S.book)); if (S.page) b.append(el("span", null, "page " + S.page)); b.append(el("u", null, "change"));
     const t = $("today"); t.replaceChildren();
-    t.hidden = S.sessions.length > 0; renderDay(on); renderShelf(on);
+    t.hidden = S.sessions.length > 0; renderDay(on); renderShelf(on); renderSnap(on);
     if (!t.hidden) t.textContent = "Your first read sets your benchmark.";
     const g = $("goal"); g.replaceChildren();
     if (S.deadline && S.total) {
@@ -778,6 +853,7 @@ th { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: u
       const b = el("div", "tiles four"); b.append(tile("Pronunciation", avg("pron"), "out of 100"), tile("Pace", avg("wpm"), "words a minute"), tile("Accuracy", avg("acc"), "sounds said right"), tile("Fluency", avg("flu"), "smooth, few stalls"));
       const books = Array.from(new Set(list.map((x) => x.book).filter(Boolean)));
       sh.append(a, b); if (books.length) sh.append(el("p", "muted small", books.join(", ")));
+      list.filter((x) => x.sum).forEach((x) => { const blk = el("div", "block"); blk.append(el("h2", null, "What you read"), el("p", null, x.sum)); if (x.take) { const ul = el("ul", "take"); x.take.forEach((t) => ul.append(el("li", null, t))); blk.append(ul); } sh.append(blk); });
       const done = el("button", "btn", "Back"); done.type = "button"; done.addEventListener("click", () => closeSheet(false)); sh.append(done);
     });
   }

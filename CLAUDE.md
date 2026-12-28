@@ -29,6 +29,7 @@ He wants to direct, not do technical work. Keep his involvement to one-line appr
 - Pace is a headline tile on the grade sheet and has its own chart on Progress. It counts from first word to last word, pauses included.
 - Progress tab ends with a month calendar instead of a session table: read days are circled, tap one for that day's numbers. He dislikes dense rows of dates.
 - Words tab opens with today's five: his five weakest words (under 80), fixed for the day in `S.daily`, ticked off when he says each one for a score. Finishing them adds the day to `S.pdays`, which drives a practice streak. Below, all words sit in three folding groups: Needs work (under 60), Getting there (60 to 79), Solid (80 and up).
+- Snap the page (optional, before a read): a photo goes to a small Netlify function (`server/netlify/functions/page.mjs`, site `reading-companion-reader`, endpoint `/api/page`) that calls Claude and returns the page text, page numbers, the book if it is sure, a summary and takeaways. The app then runs Azure in scripted mode against that text, lines up what he said with the page to list skipped or changed words, shows the summary on the grade sheet and on the calendar day, and suggests the page number. The Anthropic key is the `ANTHROPIC_API_KEY` environment variable on that Netlify site, set by him in Netlify's settings. Deploy the function with `npx netlify-cli deploy --prod` from `server/`. Built and tested against a simulated service only; untested with a real photo, a real key or real Azure scripted mode.
 - Book and goal: Atomic Habits, on page 15, last page 264, finish by 2027-01-27, shown as pages a day.
 - Azure key and region are pasted once in the app and stored in localStorage only. All history is in localStorage.
 
@@ -45,7 +46,7 @@ Likely trouble spots to check first:
 ## Rules
 
 - Never put the Azure key in the repository, in code, or in logs. The repository is public. He has Key 1 saved locally and pastes it into the app himself. Region is eastus, free F0 tier.
-- Hosting: static. GitHub Pages from main, root folder. Fly.io is not needed (he uses it for web apps with a server, and Netlify for websites).
+- Hosting: the app is static on GitHub Pages from main, root folder. The page reader function is on Netlify (his choice, 2026-12-27). Fly.io only if the app later needs accounts and a shared database.
 - Design: he likes the current look. Keep the tokens at the top of the stylesheet, the small record button, the highlighter marks, and both light and dark themes. Make it feel alive, never generic. Minimise em dashes in copy.
 - Do not add features without asking. Do not make him configure anything.
 - Be honest in the UI about limits: scores are judged against American English, the closest model Azure has to Canadian speech.

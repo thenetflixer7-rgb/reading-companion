@@ -1,0 +1,7 @@
+# The page reader: one small function that holds the AI key, so the key never reaches the public app.
+[build]
+  publish = "public"
+  functions = "netlify/functions"
+
+[functions]
+  node_bundler = "esbuild"
