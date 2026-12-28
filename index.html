@@ -254,7 +254,22 @@ th { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: u
   const fmtClock = (sec) => { const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60; return (h ? h + ":" + pad(m) : pad(m)) + ":" + pad(s); };
   const mins = (l) => Math.round(l.reduce((a, s) => a + (s.seconds || 0), 0) / 60);
   const band = (n) => (n >= 80 ? "hi" : n >= 60 ? "md" : "lo");
-  const verdict = (n) => (n >= 90 ? "Very clear. Close to a native speaker." : n >= 80 ? "Clear and easy to follow." : n >= 60 ? "Understandable, with sounds to work on." : "Hard to follow in places. Slow down and practise the marked words.");
+  /* One overall grade, the same formula for every read, built from the four things speaking examiners and reading-fluency research score:
+     accuracy (the page's words, said), pronunciation (sounds), pace (150 to 180 words a minute is full marks, one point lost per word a minute outside it),
+     phrasing (pauses at punctuation, smoothness, rhythm). Weights 30, 30, 15, 25. A part that was not measured (accuracy needs a page photo) is left out and the rest rescaled. */
+  const PARTS = [["words", "Accuracy", 30], ["sounds", "Pronunciation", 30], ["pace", "Pace", 15], ["phr", "Phrasing", 25]];
+  function grade(r) {
+    const num = (v) => typeof v === "number" && isFinite(v), p = {};
+    if (num(r.said)) p.words = r.said;
+    if (num(r.acc)) p.sounds = r.acc;
+    if (num(r.wpm) && r.wpm > 0) p.pace = Math.max(0, Math.round(100 - Math.max(0, 150 - r.wpm, r.wpm - 180)));
+    const ph = [r.flu, r.pro, r.pz && r.pz[1] ? (100 * r.pz[0]) / r.pz[1] : null].filter(num);
+    if (ph.length) p.phr = Math.round(ph.reduce((a, b) => a + b, 0) / ph.length);
+    let sum = 0, wt = 0, low = null, lost = 0;
+    PARTS.forEach(([k, name, w]) => { if (!num(p[k])) return; sum += p[k] * w; wt += w; const l = (100 - p[k]) * w; if (l > lost) { lost = l; low = name; } });
+    return { g: wt ? Math.round(sum / wt) : num(r.pron) ? r.pron : 0, p, low: lost > 0 ? low : null };
+  }
+  const verdict = (n) => (n >= 90 ? "Excellent. Clear, accurate and well paced." : n >= 80 ? "Strong. Clear and easy to follow." : n >= 60 ? "Solid, with things to work on." : "Rough in places. Slow down and practise the marked words.");
   const norm = (w) => String(w).toLowerCase().replace(/[^a-z'\-]/g, "");
   function streak() {
     const days = new Set(S.sessions.map((s) => dayKey(s.t))); let t = Date.now(), n = 0;
@@ -590,7 +605,7 @@ th { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: u
       pro: s.proN ? Math.round(s.pro / s.proN) : null, wpm: s.end > s.first ? Math.round(s.n / ((s.end - s.first) / 600000000)) : s.dur ? Math.round(s.n / (s.dur / 600000000)) : Math.round(s.n / (seconds / 60)) };
     const seen = new Set(), low = s.low.sort((a, b) => a.a - b.a).filter((x) => { const k = norm(x.w); if (k.length < 4 || seen.has(k)) return false; seen.add(k); return true; }).slice(0, 6);
     const pg = s.page, al = s.ref ? alignPage(s.ref, s.said) : null, fits = al && al.match >= 0.5 && al.heard >= 0.5;
-    if (pg) { if (pg.sum.length) r.sum = pg.sum.join(" ").slice(0, 900); if (pg.take.length) r.take = pg.take.slice(0, 5); if (fits) r.skip = al.skipped.length; if (s.rd && s.rd.due >= 3) r.pz = [s.rd.kept, s.rd.due]; }
+    if (pg) { if (pg.sum.length) r.sum = pg.sum.join(" ").slice(0, 900); if (pg.take.length) r.take = pg.take.slice(0, 5); if (fits) { r.skip = al.skipped.length; r.said = Math.round(al.match * 100); } if (s.rd && s.rd.due >= 3) r.pz = [s.rd.kept, s.rd.due]; }
     const nextPage = pg && pg.last ? pg.last + (fits && al.cover > 0.8 ? 1 : 0) : 0;
     page = null;
     let saved = false;
@@ -602,12 +617,13 @@ th { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: u
     };
     openSheet((sh) => {
       sh.append(el("h2", "center", S.sessions.length ? "Your grade" : "Your benchmark"));
-      sh.append(el("div", "label center", "Pronunciation"), gauge(r.pron, band(r.pron)), el("p", "center", verdict(r.pron)));
-      const tiles = el("div", "tiles" + (r.pro != null ? " four" : ""));
-      const tile = (l, v, sub) => { const t = el("div", "tile"), m = el("i", "meter"); m.style.setProperty("--v", Math.min(100, l === "Pace" ? v / 2 : v) + "%"); t.append(el("small", null, l), el("strong", null, String(v)), m, el("small", null, sub)); return t; };
-      tiles.append(tile("Accuracy", r.acc, "sounds said right"), tile("Fluency", r.flu, "smooth, few stalls")); if (r.pro != null) tiles.append(tile("Rhythm", r.pro, "stress and melody")); tiles.prepend(tile("Pace", r.wpm, "words a minute, pauses included"));
+      const G = grade(r);
+      sh.append(el("div", "label center", "Overall grade"), gauge(G.g, band(G.g)), el("p", "center", verdict(G.g) + (G.low && G.g < 95 ? " " + G.low + " cost you the most points." : "")));
+      const tiles = el("div", "tiles four");
+      const tile = (l, v, sub) => { const t = el("div", "tile"), m = el("i", "meter"); m.style.setProperty("--v", Math.min(100, l === "Pace" ? v / 2 : Number(v) || 0) + "%"); t.append(el("small", null, l), el("strong", null, String(v)), m, el("small", null, sub)); return t; };
+      tiles.append(tile("Accuracy", G.p.words != null ? G.p.words : "\u2013", G.p.words != null ? "of the page's words, said" : "snap the page to measure"), tile("Pronunciation", r.acc, "sounds said right"), tile("Pace", r.wpm, "words a minute, pauses included"), tile("Phrasing", G.p.phr != null ? G.p.phr : "\u2013", "pauses, smoothness, rhythm"));
       sh.append(tiles);
-      sh.append(el("p", "muted small", "Fluent adults read aloud at roughly 150 to 180 words a minute."));
+      sh.append(el("p", "muted small", "The grade weighs accuracy 30, pronunciation 30, phrasing 25 and pace 15, the same way every time. Full marks for pace is 150 to 180 words a minute. Sounds are judged against American English."));
       if (pg) {
         if (fits) sh.append(el("p", "small", al.skipped.length ? "Checked against your page. Skipped or changed: " + al.skipped.slice(0, 10).join(", ") + (al.skipped.length > 10 ? " and " + (al.skipped.length - 10) + " more" : "") + "." : "Checked against your page. You said every word."));
         else sh.append(el("p", "muted small", "What you read didn't line up with the page photo, so this read was graded on its own."));
@@ -973,7 +989,7 @@ th { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: u
       sh.append(el("div", "label", new Date(t).toLocaleDateString(undefined, { weekday: "long" })), el("h2", null, new Date(t).toLocaleDateString(undefined, { month: "long", day: "numeric" })));
       const tile = (l, v, sub) => { const x = el("div", "tile"); x.append(el("small", null, l), el("strong", null, String(v)), el("small", null, sub)); return x; };
       const a = el("div", "tiles"); a.append(tile("Minutes", Math.max(1, mins(list)), "read aloud"), tile("Pages", pg, "read"), tile("Reads", list.length, list.length === 1 ? "session" : "sessions"));
-      const b = el("div", "tiles four"); b.append(tile("Pronunciation", avg("pron"), "out of 100"), tile("Pace", avg("wpm"), "words a minute"), tile("Accuracy", avg("acc"), "sounds said right"), tile("Fluency", avg("flu"), "smooth, few stalls"));
+      const b = el("div", "tiles four"); b.append(tile("Grade", Math.round(list.reduce((a, x) => a + grade(x).g, 0) / list.length), "out of 100"), tile("Pace", avg("wpm"), "words a minute"), tile("Accuracy", avg("acc"), "sounds said right"), tile("Fluency", avg("flu"), "smooth, few stalls"));
       const books = Array.from(new Set(list.map((x) => x.book).filter(Boolean)));
       sh.append(a, b); if (books.length) sh.append(el("p", "muted small", books.join(", ")));
       list.filter((x) => x.sum).forEach((x) => { const blk = el("div", "block"); blk.append(el("h2", null, "What you read"), el("p", null, x.sum)); if (x.take) { const ul = el("ul", "take"); x.take.forEach((t) => ul.append(el("li", null, t))); blk.append(ul); } sh.append(blk); });
@@ -986,13 +1002,13 @@ th { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: u
     const first = S.sessions[0], last = S.sessions[S.sessions.length - 1], wk = weekStart(Date.now());
     const tiles = el("div", "tiles");
     const tile = (l, v, sub) => { const t = el("div", "tile"); t.append(el("small", null, l), el("strong", null, String(v)), el("small", null, sub)); return t; };
-    const d = last.pron - first.pron;
-    if (S.sessions.length > 1) { const j = el("div", "journey"); j.append(String(first.pron), el("i", null, "\u2192"), String(last.pron), el("small", null, "Pronunciation, from your benchmark to your latest read.")); box.append(j); }
-    tiles.append(tile("Pronunciation", last.pron, S.sessions.length > 1 ? (d >= 0 ? "+" : "−") + Math.abs(d) + " since your benchmark" : "your benchmark"), tile("Minutes this week", mins(S.sessions.filter((s) => s.t >= wk)), "read aloud"), tile("Streak", streak(), "days in a row"));
+    const gF = grade(first).g, gL = grade(last).g, d = gL - gF;
+    if (S.sessions.length > 1) { const j = el("div", "journey"); j.append(String(gF), el("i", null, "\u2192"), String(gL), el("small", null, "Overall grade, from your benchmark to your latest read.")); box.append(j); }
+    tiles.append(tile("Grade", gL, S.sessions.length > 1 ? (d >= 0 ? "+" : "−") + Math.abs(d) + " since your benchmark" : "your benchmark"), tile("Minutes this week", mins(S.sessions.filter((s) => s.t >= wk)), "read aloud"), tile("Streak", streak(), "days in a row"));
     box.append(tiles);
-    const recent = S.sessions.slice(-10), blk = el("div", "block"); blk.append(el("h2", null, "Pronunciation, read by read"));
+    const recent = S.sessions.slice(-10), blk = el("div", "block"); blk.append(el("h2", null, "Overall grade, read by read"));
     const bars = el("div", "bars");
-    recent.forEach((s, i) => { const b = el("div", "bar" + (i === recent.length - 1 ? " now" : "")); b.append(el("span", null, String(s.pron))); const x = el("div"); x.style.height = Math.max(3, s.pron) + "%"; b.append(x); bars.append(b); });
+    recent.forEach((s, i) => { const b = el("div", "bar" + (i === recent.length - 1 ? " now" : "")); const sg = grade(s).g; b.append(el("span", null, String(sg))); const x = el("div"); x.style.height = Math.max(3, sg) + "%"; b.append(x); bars.append(b); });
     blk.append(bars, el("p", "muted small", "Scores are out of 100, judged against American English, the closest model to Canadian speech."));
     box.append(blk);
     const pblk = el("div", "block"), pbars = el("div", "bars"); pblk.append(el("h2", null, "Pace, read by read"));
