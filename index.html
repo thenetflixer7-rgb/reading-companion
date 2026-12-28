@@ -118,6 +118,20 @@ textarea.field { height: 120px; padding: 12px 16px; font-size: 13px; resize: non
 .cal button, .cal span { width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; font-size: 15px; font-variant-numeric: tabular-nums; background: none; border: 2px solid transparent; padding: 0; color: var(--muted); }
 .cal button { border-color: var(--accent); color: var(--ink); font-weight: 600; }
 .cal .tod { background: var(--soft); color: var(--ink); font-weight: 600; }
+.fivehead { display: flex; align-items: center; gap: 12px; }
+.fivehead h2 { flex: 1; }
+.fivehead .flame { width: 26px; height: 32px; }
+.pips { display: flex; gap: 6px; }
+.pips i { width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--line); }
+.pips i.on { background: var(--accent); border-color: var(--accent); }
+.five .wrow { background: var(--bg); }
+.five .wrow.done b { color: var(--muted); }
+.grp summary { list-style: none; display: flex; align-items: baseline; gap: 10px; cursor: pointer; padding: 6px 0; }
+.grp summary::-webkit-details-marker { display: none; }
+.grp summary span { color: var(--muted); font-size: 14px; }
+.grp summary::after { content: "\203A"; margin-left: auto; color: var(--muted); font-size: 22px; line-height: 1; transition: transform .2s ease; }
+.grp[open] summary::after { transform: rotate(90deg); }
+.grp .wlist { margin-top: 8px; }
 .live { background: var(--surface); border: 1px solid var(--line); border-radius: 18px; padding: 16px 18px; font-family: var(--font-word); font-size: 19px; line-height: 1.6; min-height: 96px; max-height: 40vh; overflow-y: auto; }
 .live .ok { color: var(--ink); }
 .live .mid { text-decoration: underline; text-decoration-color: var(--warn); text-decoration-thickness: 2px; text-underline-offset: 4px; }
@@ -624,13 +638,13 @@ th { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: u
               said.textContent = "How you said it, sound by sound. " + (heard !== target ? "The target is /" + target + "/. What came out was closer to /" + heard + "/, like \u201C" + respell(heard) + "\u201D. " : "") + (weak && sc1(weak) < 80 ? "Your weakest sound was \u201C" + weak.Phoneme + "\u201D." : "Every sound was close.");
             } else said.textContent = "";
             if (phs.length && !(w.info && w.info.ipa)) { w.info = makeInfo("/" + phs.map((x) => x.Phoneme).join("") + "/", w.word, w.info && w.info.mean, w.info && w.info.ex); showInfo(w.info); }
-            persist();
+            markPractised(id); persist(); const nx = nextDaily(id); if (nx && daily().ids.indexOf(id) >= 0) { done.textContent = "Next word"; done.className = "btn"; go.className = "btn ghost"; }
             out.className = band(sc); out.textContent = sc + " out of 100. " + (sc >= 80 ? "That's it." : sc >= 60 ? "Close. Listen once more and repeat." : "Not yet. Hear it slowly, then try again."); }
           end();
         }, (err) => { out.textContent = cancelMessage({ errorDetails: String(err) }); end(); });
       });
       const rm = el("button", "chip", "Remove word"); rm.type = "button"; rm.addEventListener("click", () => { delete S.words[id]; persist(); closeSheet(false); renderWords(); });
-      const done = el("button", "btn ghost", "Done"); done.type = "button"; done.addEventListener("click", () => { closeSheet(false); renderWords(); });
+      const done = el("button", "btn ghost", "Done"); done.type = "button"; done.addEventListener("click", () => { const nx = done.textContent === "Next word" ? nextDaily(id) : null; closeSheet(false); renderWords(); if (nx) practise(nx); });
       sh.append(chips, out, sounds, said, go, done, rm);
     }, renderWords);
   }
@@ -685,15 +699,55 @@ th { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: u
     if (!on) drawViz(null);
     renderWords(); renderProgress();
   }
+  /* ---------- five words a day: the weakest ones, fixed for the day, ticked off as he says them ---------- */
+  const GOAL = 5;
+  function daily() {
+    const tk = dayKey(Date.now()); let changed = false;
+    if (!S.daily || S.daily.day !== tk) { S.daily = { day: tk, ids: [], done: [] }; changed = true; }
+    const d = S.daily, n0 = d.ids.length; d.ids = d.ids.filter((k) => S.words[k]); d.done = d.done.filter((k) => S.words[k]);
+    if (d.ids.length < GOAL && !d.full) {
+      const more = Object.keys(S.words).filter((k) => S.words[k].last < 80 && d.ids.indexOf(k) < 0).sort((a, b) => S.words[a].last - S.words[b].last || S.words[a].t - S.words[b].t).slice(0, GOAL - d.ids.length);
+      d.ids = d.ids.concat(more);
+    }
+    if (changed || d.ids.length !== n0) persist();
+    return d;
+  }
+  const dailyDone = (d) => d.ids.length > 0 && d.ids.every((k) => d.done.indexOf(k) >= 0);
+  function practiceStreak() {
+    const days = new Set(S.pdays || []); let t = Date.now(), n = 0;
+    if (!days.has(dayKey(t))) t -= DAY;
+    while (days.has(dayKey(t))) { n++; t -= DAY; }
+    return n;
+  }
+  function markPractised(id) {
+    const d = daily(); if (d.ids.indexOf(id) < 0 || d.done.indexOf(id) >= 0) return;
+    d.done.push(id);
+    if (dailyDone(d)) { d.full = true; if (!Array.isArray(S.pdays)) S.pdays = []; if (S.pdays.indexOf(d.day) < 0) S.pdays.push(d.day); const n = practiceStreak(); toast("Today's words are done. " + (n > 1 ? n + " days in a row." : "See you tomorrow.")); }
+  }
+  const nextDaily = (after) => { const d = daily(); return d.ids.filter((k) => k !== after && d.done.indexOf(k) < 0)[0] || null; };
+  const openGrp = { lo: true };
   function renderWords() {
     const box = $("wordsBody"); box.replaceChildren();
     const list = Object.keys(S.words).map((k) => S.words[k]).sort((a, b) => a.last - b.last || b.t - a.t);
     if (!list.length) { box.append(el("div", "empty", "Words you stumble on while reading land here, with a score. Tap one to practise it until it's right.")); return; }
+    const row = (w, done) => { const r = el("button", "wrow" + (done ? " done" : "")); r.type = "button"; r.append(el("b", null, w.word)); if (w.tries > 1 && w.last - w.worst >= 10) r.append(el("span", "muted small", "was " + w.worst)); r.append(el("em", band(w.last), (done ? "\u2713 " : "") + w.last)); r.addEventListener("click", () => practise(norm(w.word))); return r; };
+    const d = daily(), card = el("div", "card five"), head = el("div", "fivehead"), pips = el("div", "pips"), all = dailyDone(d), ps = practiceStreak();
+    if (d.ids.length) {
+      head.append(el("h2", null, d.ids.length === GOAL ? "Today's five" : "Today's words")); if (ps > 0) head.append(flame(!all), el("b", null, String(ps)));
+      d.ids.forEach((k) => pips.append(el("i", d.done.indexOf(k) >= 0 ? "on" : null))); pips.setAttribute("aria-label", d.done.length + " of " + d.ids.length + " done");
+      const wl5 = el("div", "wlist"); d.ids.forEach((k) => wl5.append(row(S.words[k], d.done.indexOf(k) >= 0)));
+      card.append(head, pips, el("p", "muted small", all ? "Done for today. Come back tomorrow for the next ones." : "Your weakest words. Say each one once today, " + d.done.length + " of " + d.ids.length + " done."), wl5);
+      if (!all) { const go = el("button", "btn", d.done.length ? "Practise the next word" : "Start today's practice"); go.type = "button"; go.addEventListener("click", () => { const n = nextDaily(null); if (n) practise(n); }); card.append(go); }
+      box.append(card);
+    }
     const fixed = list.filter((w) => w.last >= 80 && w.worst < 60).length;
-    box.append(el("p", "muted small", list.length + (list.length === 1 ? " word" : " words") + ", weakest first. " + (fixed ? fixed + " you used to struggle with " + (fixed === 1 ? "is" : "are") + " now solid. " : "") + "Tap one to practise."));
-    const wl = el("div", "wlist");
-    for (const w of list.slice(0, 60)) { const r = el("button", "wrow"); r.type = "button"; r.append(el("b", null, w.word)); if (w.tries > 1 && w.last - w.worst >= 10) r.append(el("span", "muted small", "was " + w.worst)); r.append(el("em", band(w.last), String(w.last))); r.addEventListener("click", () => practise(norm(w.word))); wl.append(r); }
-    box.append(wl);
+    if (fixed) box.append(el("p", "muted small", fixed + (fixed === 1 ? " word" : " words") + " you used to struggle with " + (fixed === 1 ? "is" : "are") + " now solid."));
+    [["lo", "Needs work", (w) => w.last < 60], ["md", "Getting there", (w) => w.last >= 60 && w.last < 80], ["hi", "Solid", (w) => w.last >= 80]].forEach((g) => {
+      const l = list.filter(g[2]); if (!l.length) return;
+      const det = el("details", "grp"), sum = el("summary"), wl = el("div", "wlist"); det.open = !!openGrp[g[0]];
+      sum.append(el("h2", null, g[1]), el("span", null, String(l.length))); det.addEventListener("toggle", () => { openGrp[g[0]] = det.open; });
+      l.slice(0, 60).forEach((w) => wl.append(row(w, false))); det.append(sum, wl); box.append(det);
+    });
   }
   /* A month at a glance: days he read are circled. Tap one for that day's reads. */
   let calShift = 0;
