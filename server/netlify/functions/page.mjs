@@ -29,6 +29,18 @@ Transcribe the body text exactly as printed, in reading order (left page, then r
 
 Then say which book this is, only if the page itself (a running header, a chapter title, or text you recognise with confidence) tells you; a wrong guess is worse than null. Finally, write a short summary of the passage and up to three takeaways in simple, clear English, for a reader whose first language is French.`;
 
+// Second job: fold the summaries of several reads from one day into a single summary.
+const daySchema = {
+  type: "object",
+  additionalProperties: false,
+  required: ["summary", "takeaways"],
+  properties: {
+    summary: { type: "string", description: "Three to five plain sentences covering everything read that day, in reading order, with no repetition." },
+    takeaways: { type: "array", items: { type: "string" }, description: "Up to four short takeaways, one sentence each, no duplicates." },
+  },
+};
+const DAY_PROMPT = `Below are short summaries of passages a reader read out loud today from one book, in order. Some passages were read more than once, so summaries may overlap or repeat. Write one summary of the day's reading that covers all of it once, in reading order, and up to four takeaways. Use simple, clear English, for a reader whose first language is French. Use only what the summaries say; do not add facts about the book from memory.`;
+
 const json = (body, status, origin) =>
   new Response(JSON.stringify(body), {
     status,
@@ -49,11 +61,31 @@ export default async (req) => {
   if (req.method !== "POST") return json({ error: "method" }, 405, origin);
   if (!process.env.ANTHROPIC_API_KEY) return json({ error: "no_key" }, 503, origin);
 
-  let images, hint;
+  let images, hint, summaries;
   try {
     const body = await req.json();
-    images = body.images; hint = typeof body.book === "string" ? body.book.slice(0, 120) : "";
+    images = body.images; hint = typeof body.book === "string" ? body.book.slice(0, 120) : ""; summaries = body.summaries;
   } catch { return json({ error: "bad_request" }, 400, origin); }
+
+  if (summaries !== undefined) {
+    if (!Array.isArray(summaries) || summaries.length < 2 || summaries.length > 12 || summaries.some((x) => typeof x !== "string" || !x.trim() || x.length > 1500))
+      return json({ error: "bad_summaries" }, 400, origin);
+    const client = new Anthropic({ timeout: 40_000, maxRetries: 1 });
+    try {
+      const response = await client.messages.parse({
+        model: "claude-opus-5-6",
+        max_tokens: 4000,
+        output_config: { effort: "low", format: jsonSchemaOutputFormat(daySchema) },
+        messages: [{ role: "user", content: DAY_PROMPT + "\n\n" + summaries.map((x, i) => `Passage ${i + 1}: ${x.trim()}`).join("\n\n") }],
+      });
+      if (response.stop_reason !== "end_turn" || !response.parsed_output) return json({ error: "no_output" }, 502, origin);
+      return json(response.parsed_output, 200, origin);
+    } catch (e) {
+      if (e instanceof Anthropic.AuthenticationError) return json({ error: "no_key" }, 503, origin);
+      if (e instanceof Anthropic.RateLimitError) return json({ error: "busy" }, 429, origin);
+      return json({ error: "upstream" }, 502, origin);
+    }
+  }
   if (!Array.isArray(images) || !images.length || images.length > MAX_IMAGES || images.some((x) => typeof x !== "string" || x.length > MAX_B64 || !/^[A-Za-z0-9+/=]+$/.test(x)))
     return json({ error: "bad_images" }, 400, origin);
 
