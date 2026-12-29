@@ -918,7 +918,7 @@ th { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: u
         if (x.mean) info.append(el("p", null, x.mean));
         if (x.tip) { const d = el("div"); d.append(el("div", "label", "Tip"), el("p", null, x.tip)); info.append(d); }
         if (x.ex && x.ex.length) {
-          const d = el("div", "wlist"); d.append(el("div", "label", "Now in a sentence. Tap one and read it out loud."));
+          const d = el("div", "wlist"); d.append(el("div", "label", "Optional: try it in a sentence. Tap one and read it out loud. Only the word itself counts."));
           x.ex.forEach((t) => {
             const b = el("button", "wrow"); b.type = "button"; const txt = el("span", "sent", t), sc = el("em", null, ""); b.append(txt, sc);
             const note = el("p", "muted small");
@@ -928,15 +928,15 @@ th { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: u
               busy = true; sc.className = ""; sc.textContent = "\u2026"; note.className = "muted small"; note.textContent = "Listening. Read the whole sentence, then tap the ring.";
               hear(t, "sentence", orb).then((res) => {
                 const r = res, a = r && Number(r.pa.AccuracyScore);
-                if (!r || !isFinite(a)) { sc.textContent = "?"; note.textContent = noCatch(); nope(); return; }
+                if (!r || !isFinite(a)) { sc.textContent = "?"; note.textContent = noCatch(); return; }
                 sc.textContent = String(Math.round(a)); sc.className = band(a);
                 const pa = (q) => q.PronunciationAssessment || {};
                 if (r.words.length) { txt.replaceChildren(); r.words.forEach((q) => { const v = Number(pa(q).AccuracyScore), miss = pa(q).ErrorType === "Omission"; if (pa(q).ErrorType === "Insertion") return; txt.append(el("span", miss ? "bad" : !isFinite(v) || v >= 80 ? "" : v >= 60 ? "mid" : "bad", q.Word), " "); }); }
                 const me = r.words.find((q) => norm(q.Word) === id), mv = me ? Number(pa(me).AccuracyScore) : NaN, missed = r.words.filter((q) => pa(q).ErrorType === "Omission").length;
-                if (me && pa(me).ErrorType === "Omission") { note.className = "small lo"; note.textContent = "I didn't hear \u201C" + w.word + "\u201D. Read the sentence again."; }
+                if (me && pa(me).ErrorType === "Omission") { note.className = "small " + band(a); note.textContent = "The words you said scored " + Math.round(a) + ". \u201C" + w.word + "\u201D itself did not come through clearly" + (missed > 1 ? ", and " + (missed - 1) + (missed === 2 ? " other word was" : " other words were") + " not heard." : "."); }
                 else if (isFinite(mv)) { note.className = "small " + band(mv); note.textContent = "\u201C" + w.word + "\u201D scored " + Math.round(mv) + " in this sentence." + (missed ? " " + missed + (missed === 1 ? " word was" : " words were") + " not heard." : ""); }
                 else note.textContent = missed ? missed + (missed === 1 ? " word was" : " words were") + " not heard." : "";
-                if (a >= 80 && !(me && pa(me).ErrorType === "Omission")) confetti(); else if (a < 60 || (me && pa(me).ErrorType === "Omission")) nope();
+                if (a >= 80 && !(me && pa(me).ErrorType === "Omission")) confetti(); else if (a < 60) nope();
               }, (err) => { sc.textContent = "?"; note.textContent = cancelMessage({ errorDetails: String(err) }); }).then(() => { busy = false; });
             });
             d.append(b, note);
