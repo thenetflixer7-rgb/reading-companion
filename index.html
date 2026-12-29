@@ -1091,6 +1091,23 @@ th { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: u
   }));
   $("setup").hidden = !!S.key;
   render();
+
+  /* Pick up new versions without waiting: the host lets the phone keep a copy for ten minutes, so a fresh update can look missing.
+     On opening (and on coming back to the app) ask the server when the page last changed; if that is newer than the copy running, load the new one.
+     Never while he is reading, while photos are being read, or with a sheet open. */
+  let updating = false;
+  async function freshen() {
+    if (updating || sess || queue.length || document.querySelector(".scrim:not([hidden])") || !/^https?:/.test(location.protocol)) return;
+    try {
+      const res = await fetch(location.pathname + "?t=" + Date.now(), { method: "HEAD", cache: "no-store" }), live = Date.parse(res.headers.get("last-modified") || ""), mine = Date.parse(document.lastModified);
+      if (!isFinite(live) || !isFinite(mine) || live <= mine + 2000) return;
+      if (sessionStorage.getItem("rc.fresh") === String(live)) return;
+      if (sess || queue.length || document.querySelector(".scrim:not([hidden])")) return;
+      updating = true; sessionStorage.setItem("rc.fresh", String(live)); location.replace(location.pathname + "?u=" + live);
+    } catch (e) {}
+  }
+  freshen();
+  document.addEventListener("visibilitychange", () => { if (!document.hidden) freshen(); });
 })();
 </script>
 </body>
