@@ -214,9 +214,10 @@ th { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: u
       <input type="file" id="snapInput" accept="image/*" capture="environment" hidden>
       <input type="file" id="snapMany" accept="image/*" multiple hidden>
     </div>
+    <div class="live" id="live" hidden aria-live="off"></div>
     <div class="card day" id="day" hidden></div>
     <div class="block shelf" id="shelf" hidden></div>
-    <div class="live" id="live" hidden aria-live="off"></div>
+
     <div class="card" id="setup" hidden>
       <h2>One-time setup</h2>
       <p class="muted small">Paste your Azure Speech key so the app can listen and grade. It is kept on this phone only.</p>
@@ -334,7 +335,7 @@ th { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: u
   }
   function switchBook(title) {
     syncShelf(); const b = S.books.find((x) => x.title === title); if (!b) return;
-    S.book = b.title; S.page = b.page || 0; S.total = b.total || 0; S.deadline = b.deadline || ""; page = buildPage((S.shots && S.shots[S.book]) || null); persist(); render(); window.scrollTo(0, 0); toast("Now reading " + b.title + ".");
+    S.book = b.title; S.page = b.page || 0; S.total = b.total || 0; S.deadline = b.deadline || ""; page = buildPage((S.shots && S.shots[S.book]) || null); showPage(); persist(); render(); window.scrollTo(0, 0); toast("Now reading " + b.title + ".");
   }
   function renderShelf(on) {
     const box = $("shelf"); box.replaceChildren(); box.hidden = on || !S.key; if (box.hidden) return;
@@ -454,7 +455,7 @@ th { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: u
     }
     const title = String(d.book_title || "").trim().slice(0, 120);
     if (title && norm(title) !== norm(S.book)) page.book = { title, author: String(d.book_author || "").trim().slice(0, 80) };
-    buildPage(page); keepPage();
+    buildPage(page); keepPage(); showPage();
     return true;
   }
   $("snapInput").addEventListener("change", (e) => { const f = [].slice.call(e.target.files || []); e.target.value = ""; enqueue(f); });
@@ -463,13 +464,13 @@ th { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: u
     const box = $("snap"); box.replaceChildren(); box.hidden = on || !S.key; if (box.hidden) return;
     const chip = (txt, fn) => { const b = el("button", "chip", txt); b.type = "button"; b.addEventListener("click", fn); return b; }, pick = () => $("snapInput").click(), many = () => chip("Choose photos", () => $("snapMany").click());
     if (queue.length) box.append(el("p", "small", batch > 1 ? "Reading your pages: " + (batch - queue.length) + " of " + batch + " done. You can keep snapping." : "Reading the page\u2026 You can snap the next one."));
-    const back = () => chip("Go back a page", () => { page.done = Math.max(0, page.done - 1); page.resume = 0; buildPage(page); keepPage(); renderSnap(false); });
+    const back = () => chip("Go back a page", () => { page.done = Math.max(0, page.done - 1); page.resume = 0; buildPage(page); keepPage(); showPage(); renderSnap(false); });
     if (!page || !page.text) { const row = el("div", "chips"); row.append(chip(page ? "Snap the next page" : "Snap the page first", pick), many()); if (page && page.done > 0) row.append(back()); box.append(row, el("p", "muted small", page ? page.parts.length + (page.parts.length === 1 ? " page" : " pages") + " of this book saved on your phone. You have read them all." : "Optional. A photo lets the app grade you on the real words and sum up what you read. Choose photos takes several at once.")); return; }
     const words = countWords(page.text), row = el("div", "chips"), span = page.first ? (page.last > page.first ? "Pages " + page.first + " to " + page.last : "Page " + page.first) + " ready" : "Page ready";
-    box.append(el("p", "small", page.resume ? "Ready to continue" + (page.first ? " on page " + page.first : "") + ", where you stopped. Tap the button and read on." : span + ": " + words + " words. Tap the button and read from the screen."));
+    box.append(el("p", "small", page.resume ? "Your pages are saved. The marker starts where you stopped. Tap the button and read on." : span + ": " + words + " words. Tap the button and read from the screen."));
     row.append(chip("Add the next page", pick), many()); if (page.done > 0) row.append(back());
-    row.append(chip("Clear", () => { if (!confirm("Remove all " + page.parts.length + " saved pages of this book from your phone?")) return; page = null; keepPage(); renderSnap(false); }));
-    if (page.book) { const b = page.book; row.append(chip("This looks like " + b.title + ". Switch?", () => { const pg0 = page; page.book = null; delete S.shots[S.book]; setTimeout(() => { page = pg0; keepPage(); renderSnap(false); }, 0); if (S.books.some((x) => x.title === b.title)) switchBook(b.title); else { syncShelf(); S.book = b.title; S.page = page.first || 1; S.total = 0; S.deadline = ""; persist(); render(); toast("Added " + b.title + " to your books."); } })); }
+    row.append(chip("Clear", () => { if (!confirm("Remove all " + page.parts.length + " saved pages of this book from your phone?")) return; page = null; keepPage(); showPage(); renderSnap(false); }));
+    if (page.book) { const b = page.book; row.append(chip("This looks like " + b.title + ". Switch?", () => { const pg0 = page; page.book = null; delete S.shots[S.book]; setTimeout(() => { page = pg0; keepPage(); showPage(); renderSnap(false); }, 0); if (S.books.some((x) => x.title === b.title)) switchBook(b.title); else { syncShelf(); S.book = b.title; S.page = page.first || 1; S.total = 0; S.deadline = ""; persist(); render(); toast("Added " + b.title + " to your books."); } })); }
     box.append(row);
   }
 
@@ -503,6 +504,12 @@ th { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: u
     if (!rd.el.length) return null;
     if (start > 0 && start < rd.el.length) { rd.ptr = rd.start = rd.seen = start; for (let i = 0; i < start; i++) rd.el[i].classList.add("seen"); requestAnimationFrame(() => { box.scrollTop = Math.max(0, rd.el[start].offsetTop - box.clientHeight * 0.3); }); }
     return rd;
+  }
+  /* Between reads, the unread pages sit on the Read tab, dimmed up to where he stopped, so he can see they are saved. */
+  function showPage() {
+    if (sess) return; const live = $("live");
+    if (page && page.text) { live.replaceChildren(); live.classList.add("page"); live.hidden = false; live.scrollTop = 0; layPage(live, page.text, page.resume || 0); }
+    else if (live.classList.contains("page")) { live.replaceChildren(); live.classList.remove("page"); live.hidden = true; }
   }
   /* Find where the words just said sit on the page. The marker only ever looks a few words past where he is, so it cannot run ahead.
      Only a finished phrase of eight or more words that plainly matches a later passage (8 in 10 words) may move it further on. */
@@ -1106,7 +1113,7 @@ th { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: u
       updating = true; sessionStorage.setItem("rc.fresh", String(live)); location.replace(location.pathname + "?u=" + live);
     } catch (e) {}
   }
-  freshen();
+  showPage(); freshen();
   document.addEventListener("visibilitychange", () => { if (!document.hidden) freshen(); });
 })();
 </script>
