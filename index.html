@@ -333,7 +333,7 @@ th { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: u
   }
   function switchBook(title) {
     syncShelf(); const b = S.books.find((x) => x.title === title); if (!b) return;
-    S.book = b.title; S.page = b.page || 0; S.total = b.total || 0; S.deadline = b.deadline || ""; persist(); render(); window.scrollTo(0, 0); toast("Now reading " + b.title + ".");
+    S.book = b.title; S.page = b.page || 0; S.total = b.total || 0; S.deadline = b.deadline || ""; page = (S.shots && S.shots[S.book]) || null; persist(); render(); window.scrollTo(0, 0); toast("Now reading " + b.title + ".");
   }
   function renderShelf(on) {
     const box = $("shelf"); box.replaceChildren(); box.hidden = on || !S.key; if (box.hidden) return;
@@ -395,7 +395,10 @@ th { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: u
 
   /* ---------- snap the page: a photo gives the app the real words, a summary, the page number and the book ---------- */
   const PAGE_API = "https://reading-companion-reader.netlify.app/api/page";
-  let page = null, snapping = false;
+  /* Snapped pages are kept on the phone, per book (S.shots), until he has read them, so closing the app does not lose them. Only the text is kept, never the photo. */
+  let page = (S.shots && S.shots[S.book]) || null, snapping = false;
+  function buildPage(pg) { let n = 0; pg.parts.forEach((x) => { n += countWords(x.text); x.end = n; }); pg.text = pg.parts.map((x) => x.text).join("\n"); return pg; }
+  function keepPage() { if (!S.shots) S.shots = {}; if (page && page.parts.length) S.shots[S.book] = page; else { page = null; delete S.shots[S.book]; } persist(); }
   function shrink(file) {
     return new Promise((ok, no) => {
       const url = URL.createObjectURL(file), img = new Image();
@@ -417,12 +420,13 @@ th { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: u
       else if (!d.readable || !String(d.text || "").trim()) toast("I couldn't read that. Hold the phone flat over the page, in good light, and try again.");
       else {
         if (!page) page = { text: "", parts: [], first: null, last: null, n: 0, book: null, resume: 0 };
-        page.text = (page.text + "\n" + String(d.text)).trim(); page.n++;
-        page.parts.push({ end: countWords(page.text), first: d.page_first > 0 ? d.page_first : 0, last: d.page_last > 0 ? d.page_last : 0, sum: d.summary ? String(d.summary).slice(0, 600) : "", take: (d.takeaways || []).slice(0, 3).map((t) => String(t).slice(0, 240)) });
+        page.n++;
+        page.parts.push({ text: String(d.text).trim(), end: 0, first: d.page_first > 0 ? d.page_first : 0, last: d.page_last > 0 ? d.page_last : 0, sum: d.summary ? String(d.summary).slice(0, 600) : "", take: (d.takeaways || []).slice(0, 3).map((t) => String(t).slice(0, 240)) });
         if (d.page_first > 0 && (page.first == null || d.page_first < page.first)) page.first = d.page_first;
         if (d.page_last > 0 && (page.last == null || d.page_last > page.last)) page.last = d.page_last;
         const title = String(d.book_title || "").trim().slice(0, 120);
         if (title && norm(title) !== norm(S.book)) page.book = { title, author: String(d.book_author || "").trim().slice(0, 80) };
+        buildPage(page); keepPage();
       }
     } catch (e) { toast("Couldn't reach the page reader. Check your connection."); }
     snapping = false; renderSnap(!!sess);
@@ -435,8 +439,8 @@ th { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: u
     if (!page) { box.append(chip("Snap the page first", pick), el("p", "muted small", "Optional. A photo lets the app grade you on the real words and sum up what you read.")); return; }
     const words = page.text.split(/\s+/).length, row = el("div", "chips");
     box.append(el("p", "small", page.resume ? "Ready to continue where you stopped. Tap the button and read on." : "Page ready: " + words + " words" + (page.last ? ", up to page " + page.last : "") + ". Tap the button and read it from the screen."));
-    row.append(chip("Add the next page", pick), chip("Clear", () => { page = null; renderSnap(false); }));
-    if (page.book) { const b = page.book; row.append(chip("This looks like " + b.title + ". Switch?", () => { page.book = null; if (S.books.some((x) => x.title === b.title)) switchBook(b.title); else { syncShelf(); S.book = b.title; S.page = page.first || 1; S.total = 0; S.deadline = ""; persist(); render(); toast("Added " + b.title + " to your books."); } })); }
+    row.append(chip("Add the next page", pick), chip("Clear", () => { page = null; keepPage(); renderSnap(false); }));
+    if (page.book) { const b = page.book; row.append(chip("This looks like " + b.title + ". Switch?", () => { const pg0 = page; page.book = null; delete S.shots[S.book]; setTimeout(() => { page = pg0; keepPage(); renderSnap(false); }, 0); if (S.books.some((x) => x.title === b.title)) switchBook(b.title); else { syncShelf(); S.book = b.title; S.page = page.first || 1; S.total = 0; S.deadline = ""; persist(); render(); toast("Added " + b.title + " to your books."); } })); }
     box.append(row);
   }
 
@@ -633,7 +637,10 @@ th { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: u
     const pg = s.page, al = s.rd && pg ? pageResult(s.rd, pg) : null, fits = !!al && al.hit >= 10 && al.heard >= 0.5;
     if (pg) { if (fits && al.sum) r.sum = al.sum; if (fits && al.take.length) r.take = al.take; if (fits) { r.skip = al.skipped.length; r.said = Math.round(al.match * 100); } if (s.rd && s.rd.due >= 3) r.pz = [s.rd.kept, s.rd.due]; }
     const nextPage = fits ? al.next : 0;
-    if (pg) { if (fits) pg.resume = s.rd.ptr; page = fits && al.left < 20 ? null : pg; }
+    if (pg) {
+      if (fits) { pg.resume = s.rd.ptr; let prev = 0; while (pg.parts.length && pg.parts[0].end - prev <= pg.resume + (pg.parts.length === 1 ? 19 : 0)) { const gone = pg.parts.shift(); pg.resume = Math.max(0, pg.resume - (gone.end - prev)); prev = gone.end; if (pg.first) pg.first = (gone.last || pg.first) + 1; } buildPage(pg); }
+      page = pg; keepPage();
+    }
     let saved = false;
     const save = (page) => {
       if (saved) return; saved = true;
@@ -905,7 +912,7 @@ th { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: u
       b.addEventListener("click", () => {
         const nt = t.value.trim().slice(0, 120);
         if (isNew) { if (!nt) { toast("Type the book's title."); return; } syncShelf(); if (S.books.some((x) => x.title === nt)) { closeSheet(false); switchBook(nt); return; } S.book = nt; }
-        else if (nt && nt !== S.book && !S.books.some((x) => x.title === nt)) { const c = curBook(); if (c) c.title = nt; S.sessions.forEach((x) => { if (x.book === S.book) x.book = nt; }); S.book = nt; }
+        else if (nt && nt !== S.book && !S.books.some((x) => x.title === nt)) { const c = curBook(); if (c) c.title = nt; if (S.shots && S.shots[S.book]) { S.shots[nt] = S.shots[S.book]; delete S.shots[S.book]; } S.sessions.forEach((x) => { if (x.book === S.book) x.book = nt; }); S.book = nt; }
         S.page = Math.max(0, parseInt(p.value, 10) || 0); S.total = Math.max(0, parseInt(tot.value, 10) || 0); S.deadline = /^\d{4}-\d{2}-\d{2}$/.test(dl.value) ? dl.value : ""; persist(); closeSheet(false); render(); });
       const k = el("button", "btn ghost", "Change Azure key"); k.type = "button"; k.addEventListener("click", () => { closeSheet(false); $("setup").hidden = false; $("keyInput").value = ""; $("regionInput").value = S.region; });
       sh.append(b);
