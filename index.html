@@ -84,6 +84,7 @@ textarea.field { height: 120px; padding: 12px 16px; font-size: 13px; resize: non
 .today { font-size: 14px; } .today b { color: var(--ink); font-weight: 600; }
 .day { gap: 18px; }
 .dayrow { display: grid; grid-template-columns: 1.5fr 1fr 1fr; gap: 10px; align-items: center; }
+.dayrow.four { grid-template-columns: 1.35fr .8fr .8fr 1fr; gap: 8px; }
 .streak { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .flame { width: 42px; height: 52px; flex: none; overflow: visible; }
 .flame .fo { fill: var(--accent); } .flame .fi { fill: var(--mark); }
@@ -253,6 +254,19 @@ th { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: u
   const weekStart = (t) => { const d = new Date(t); d.setHours(0, 0, 0, 0); d.setDate(d.getDate() - ((d.getDay() + 6) % 7)); return d.getTime(); };
   const fmtClock = (sec) => { const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60; return (h ? h + ":" + pad(m) : pad(m)) + ":" + pad(s); };
   const mins = (l) => Math.round(l.reduce((a, s) => a + (s.seconds || 0), 0) / 60);
+  /* The most pages a read of this many spoken words could cover: a page of a paperback is rarely under 120 words. */
+  const maxPages = (words) => Math.ceil((words || 0) / 120) + 1;
+  /* One-time repair: before 2026-12-28 a read against a page photo set the page to the last page photographed, even if he read half a page.
+     Those reads lose their impossible page count, and if the latest read is one of them the book goes back to the page he was on. */
+  (() => {
+    let fixed = false; const n = S.sessions.length;
+    S.sessions.forEach((r, i) => {
+      if (!(r.sum || r.skip != null) || !(r.pagesRead > maxPages(r.words))) return;
+      if (i === n - 1 && r.page === S.page && r.book === S.book) { S.page = r.page - r.pagesRead; r.page = S.page; const b = (S.books || []).find((x) => x.title === S.book); if (b) b.page = S.page; }
+      r.pagesRead = 0; fixed = true;
+    });
+    if (fixed) try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) {}
+  })();
   const band = (n) => (n >= 80 ? "hi" : n >= 60 ? "md" : "lo");
   /* One overall grade, the same formula for every read, built from the four things speaking examiners and reading-fluency research score:
      accuracy (the page's words, said), pronunciation (sounds), pace (150 to 180 words a minute is full marks, one point lost per word a minute outside it),
@@ -293,6 +307,10 @@ th { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: u
     const fig = (v, sub) => { const f = el("div", "fig"); f.append(el("strong", null, String(v)), el("small", null, sub)); return f; };
     const st = el("div", "streak"); st.append(flame(!lit), fig(n, n === 0 ? "Read today to start a streak" : lit ? "day streak" : "Read today to keep it"));
     const row = el("div", "dayrow"), pt = pagesOf(todays); row.append(st, fig(pt, pt === 1 ? "page today" : "pages today"), fig(mins(todays), "min today"));
+    /* Pace: today's reads (or the latest one), against his usual pace over the five reads before. */
+    const wpmOf = (l) => { const w = l.reduce((a, x) => a + (x.wpm > 0 ? x.words || 1 : 0), 0); return w ? Math.round(l.reduce((a, x) => a + (x.wpm > 0 ? x.wpm * (x.words || 1) : 0), 0) / w) : 0; };
+    const cur = lit ? todays : S.sessions.slice(-1), pace = wpmOf(cur), usual = wpmOf(S.sessions.filter((x) => cur.indexOf(x) < 0).slice(-5)), dp = pace && usual ? pace - usual : 0;
+    if (pace) { row.classList.add("four"); row.append(fig(pace, (lit ? "pace today" : "pace, last read") + (dp >= 3 ? ", up " + dp : dp <= -3 ? ", down " + -dp : usual ? ", steady" : ""))); }
     const ws = weekStart(now), per = [];
     for (let i = 0; i < 7; i++) { const d = new Date(ws); d.setDate(d.getDate() + i); const k = dayKey(d.getTime()), l = S.sessions.filter((s) => dayKey(s.t) === k); per.push({ k, p: pagesOf(l), did: l.length > 0 }); }
     const max = Math.max(1, ...per.map((x) => x.p)), total = per.reduce((a, x) => a + x.p, 0);
@@ -303,7 +321,7 @@ th { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: u
       col.style.height = (x.p ? Math.max(10, Math.round((x.p / max) * 100)) : x.did ? 6 : 3) + "%";
       b.append(el("span", null, x.p ? String(x.p) : ""), col, el("em", null, "MTWTFSS"[i])); bars.append(b);
     });
-    box.setAttribute("aria-label", n + " day streak. " + pt + " pages and " + mins(todays) + " minutes today. " + total + " pages this week.");
+    box.setAttribute("aria-label", n + " day streak. " + pt + " pages and " + mins(todays) + " minutes today. " + (pace ? "Pace " + pace + " words a minute. " : "") + total + " pages this week.");
     box.append(row, head, bars);
   }
   /* ---------- the shelf: every book he is reading, with the current one mirrored in S.book, S.page, S.total, S.deadline ---------- */
@@ -386,6 +404,7 @@ th { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: u
       img.src = url;
     });
   }
+  const countWords = (text) => (String(text).match(/[A-Za-z0-9'\u2019]+/g) || []).filter((w) => norm(w.replace(/\u2019/g, "'"))).length;
   async function snap(file) {
     if (snapping || sess) return; snapping = true; renderSnap(false);
     try {
@@ -397,10 +416,9 @@ th { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: u
       else if (!res.ok) toast("Couldn't read that photo. Try again.");
       else if (!d.readable || !String(d.text || "").trim()) toast("I couldn't read that. Hold the phone flat over the page, in good light, and try again.");
       else {
-        if (!page) page = { text: "", sum: [], take: [], first: null, last: null, n: 0, book: null };
-        page.text = (page.text + " " + String(d.text)).trim(); page.n++;
-        if (d.summary) page.sum.push(String(d.summary).slice(0, 600));
-        (d.takeaways || []).forEach((t) => { if (page.take.length < 5) page.take.push(String(t).slice(0, 240)); });
+        if (!page) page = { text: "", parts: [], first: null, last: null, n: 0, book: null, resume: 0 };
+        page.text = (page.text + "\n" + String(d.text)).trim(); page.n++;
+        page.parts.push({ end: countWords(page.text), first: d.page_first > 0 ? d.page_first : 0, last: d.page_last > 0 ? d.page_last : 0, sum: d.summary ? String(d.summary).slice(0, 600) : "", take: (d.takeaways || []).slice(0, 3).map((t) => String(t).slice(0, 240)) });
         if (d.page_first > 0 && (page.first == null || d.page_first < page.first)) page.first = d.page_first;
         if (d.page_last > 0 && (page.last == null || d.page_last > page.last)) page.last = d.page_last;
         const title = String(d.book_title || "").trim().slice(0, 120);
@@ -416,22 +434,10 @@ th { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: u
     if (snapping) { box.append(el("p", "muted small", "Reading the page\u2026")); return; }
     if (!page) { box.append(chip("Snap the page first", pick), el("p", "muted small", "Optional. A photo lets the app grade you on the real words and sum up what you read.")); return; }
     const words = page.text.split(/\s+/).length, row = el("div", "chips");
-    box.append(el("p", "small", "Page ready: " + words + " words" + (page.last ? ", up to page " + page.last : "") + ". Tap the button and read it from the screen."));
+    box.append(el("p", "small", page.resume ? "Ready to continue where you stopped. Tap the button and read on." : "Page ready: " + words + " words" + (page.last ? ", up to page " + page.last : "") + ". Tap the button and read it from the screen."));
     row.append(chip("Add the next page", pick), chip("Clear", () => { page = null; renderSnap(false); }));
     if (page.book) { const b = page.book; row.append(chip("This looks like " + b.title + ". Switch?", () => { page.book = null; if (S.books.some((x) => x.title === b.title)) switchBook(b.title); else { syncShelf(); S.book = b.title; S.page = page.first || 1; S.total = 0; S.deadline = ""; persist(); render(); toast("Added " + b.title + " to your books."); } })); }
     box.append(row);
-  }
-  /* Line up the words on the page with the words he said (longest common run), to find what he skipped or changed. */
-  function alignPage(refText, said) {
-    const shown = refText.split(/\s+/).filter((w) => norm(w)), ref = shown.map(norm), n = ref.length, m = said.length;
-    if (!n || !m || n * m > 6000000) return null;
-    const W = m + 1, dp = new Uint16Array((n + 1) * W);
-    for (let i = n - 1; i >= 0; i--) for (let j = m - 1; j >= 0; j--) dp[i * W + j] = ref[i] === said[j] ? dp[(i + 1) * W + j + 1] + 1 : Math.max(dp[(i + 1) * W + j], dp[i * W + j + 1]);
-    const hit = new Uint8Array(n); let i = 0, j = 0, first = -1, last = -1, got = 0;
-    while (i < n && j < m) { if (ref[i] === said[j]) { hit[i] = 1; got++; if (first < 0) first = i; last = i; i++; j++; } else if (dp[(i + 1) * W + j] >= dp[i * W + j + 1]) i++; else j++; }
-    if (first < 0) return null;
-    const skipped = []; for (let k = first; k <= last; k++) if (!hit[k]) skipped.push(shown[k].replace(/^[^A-Za-z']+|[^A-Za-z']+$/g, "").toLowerCase());
-    return { skipped, match: got / (last - first + 1), cover: (last + 1) / n, heard: got / m };
   }
 
   /* ---------- read along: the page on screen, a yellow marker that follows his voice, slips marked like typos ---------- */
@@ -442,8 +448,8 @@ th { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: u
     while (i < n && j < m) { if (ref[a + i] === said[j]) { out.push([a + i, j]); i++; j++; } else if (dp[(i + 1) * W + j] >= dp[i * W + j + 1]) i++; else j++; }
     return out;
   }
-  function layPage(box, text) {
-    const rd = { box, el: [], w: [], need: [], pt: [], ptr: 0, now: -1, seen: 0, g: 0, prev: null, kept: 0, due: 0 };
+  function layPage(box, text, start) {
+    const rd = { box, el: [], w: [], need: [], pt: [], ptr: 0, start: 0, now: -1, seen: 0, g: 0, hit: 0, prev: null, kept: 0, due: 0 };
     const ABBR = /^(mr|mrs|ms|dr|st|vs|jr|sr|etc|prof|no)$/;
     String(text).split(/\n+/).forEach((par) => {
       if (!par.trim()) return;
@@ -461,29 +467,35 @@ th { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: u
       });
       box.append(p);
     });
-    return rd.el.length ? rd : null;
+    if (!rd.el.length) return null;
+    if (start > 0 && start < rd.el.length) { rd.ptr = rd.start = rd.seen = start; for (let i = 0; i < start; i++) rd.el[i].classList.add("seen"); requestAnimationFrame(() => { box.scrollTop = Math.max(0, rd.el[start].offsetTop - box.clientHeight * 0.3); }); }
+    return rd;
   }
-  /* Find where the words just said sit on the page: first right after the marker, then anywhere further on (he may start mid page). */
-  function placeWords(rd, said) {
+  /* Find where the words just said sit on the page. The marker only ever looks a few words past where he is, so it cannot run ahead.
+     Only a finished phrase of eight or more words that plainly matches a later passage (8 in 10 words) may move it further on. */
+  function placeWords(rd, said, final) {
     const n = rd.w.length, m = said.length; if (!m || rd.ptr >= n) return [];
-    let best = lcs(rd.w, rd.ptr, Math.min(n, rd.ptr + m + 15), said);
-    if (m >= 4 && best.length < m * 0.5) for (let a = rd.ptr + Math.ceil(m / 2); a < n; a += Math.ceil(m / 2)) { const t = lcs(rd.w, a, Math.min(n, a + m + 10), said); if (t.length >= m * 0.6 && t.length > best.length) best = t; }
-    return best;
+    const near = lcs(rd.w, rd.ptr, Math.min(n, rd.ptr + m + 8), said);
+    if (!final) return near.length >= Math.max(2, m * 0.5) ? near : [];
+    if (near.length >= m * 0.5) return near;
+    if (m >= 8) for (let a = rd.ptr + Math.ceil(m / 2); a < n; a += Math.ceil(m / 2)) { const t = lcs(rd.w, a, Math.min(n, a + m + 8), said); if (t.length >= m * 0.8) return t; }
+    return near.length >= Math.max(2, m * 0.34) ? near : [];
   }
-  function moveMarker(rd, k) {
-    if (k <= rd.now) return;
+  function moveMarker(rd, k, force) {
+    if (k === rd.now || (k < rd.now && !force)) return;
     if (rd.now >= 0) rd.el[rd.now].classList.remove("now");
     for (let i = rd.seen; i <= k; i++) rd.el[i].classList.add("seen");
+    for (let i = k + 1; i < rd.seen; i++) rd.el[i].classList.remove("seen");
     rd.seen = k + 1; rd.now = k; const e = rd.el[k]; e.classList.add("now");
     rd.box.scrollTop = Math.max(0, e.offsetTop - rd.box.clientHeight * 0.4);
   }
   function followPage(rd, text) {
-    const said = String(text).split(/[\s\-]+/).map(norm).filter(Boolean), pr = placeWords(rd, said);
-    if (pr.length) moveMarker(rd, pr[pr.length - 1][0]);
+    const said = String(text).split(/[\s\-]+/).map(norm).filter(Boolean), pr = placeWords(rd, said, false);
+    if (pr.length) moveMarker(rd, pr[pr.length - 1][0], false);
   }
   /* heard: [{ w, a, off, end }] for one finished phrase, times in Azure ticks (10,000 a millisecond). */
   function markPage(rd, heard) {
-    const pr = placeWords(rd, heard.map((h) => h.w));
+    const pr = placeWords(rd, heard.map((h) => h.w), true);
     for (const [k, j] of pr) {
       const h = heard[j], g = rd.g + j;
       if (k - rd.ptr <= 12) for (let x = rd.ptr; x < k; x++) { rd.el[x].classList.add("seen", "skip"); }
@@ -492,10 +504,23 @@ th { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: u
       if (pv && pv.k === k - 1 && pv.g === g - 1 && rd.need[pv.k] && isFinite(h.off) && isFinite(pv.end)) {
         rd.due++; if ((h.off - pv.end) / 10000 >= (rd.need[pv.k] === 2 ? 250 : 120)) rd.kept++; else rd.pt[pv.k].classList.add("miss");
       }
-      rd.prev = { k, g, end: h.end }; rd.ptr = k + 1;
+      rd.prev = { k, g, end: h.end }; rd.ptr = k + 1; rd.hit++;
     }
     rd.g += heard.length;
-    if (rd.ptr > 0) moveMarker(rd, rd.ptr - 1);
+    if (rd.ptr > rd.start) moveMarker(rd, rd.ptr - 1, true);
+  }
+  /* After a read: what was skipped, how much of what he said was on the page, and the page he stopped on, worked out from the last word he reached. */
+  function pageResult(rd, pg) {
+    const skipped = []; for (let i = rd.start; i < rd.ptr; i++) if (rd.el[i].classList.contains("skip")) skipped.push(rd.el[i].textContent.toLowerCase());
+    const parts = pg.parts || [], stop = rd.ptr - 1, find = (x) => { const i = parts.findIndex((p) => x < p.end); return i < 0 ? parts.length - 1 : i; };
+    const i = find(stop), i0 = find(rd.start), pt = parts[i], a = i > 0 ? parts[i - 1].end : 0;
+    let on = 0, done = false, where = "";
+    if (pt && stop >= rd.start) {
+      const f = (stop - a + 1) / Math.max(1, pt.end - a), first = pt.first || (pg.first ? pg.first + i : 0), last = pt.last || first;
+      if (first) { done = f > 0.97; on = done ? last : Math.min(last, first + Math.floor(f * (last - first + 1))); where = done ? "" : last > first ? "" : f < 0.25 ? ", near the top" : f < 0.65 ? ", about halfway down" : ", near the bottom"; }
+    }
+    const used = parts.slice(i0, i + 1);
+    return { skipped, hit: rd.hit, heard: rd.g ? rd.hit / rd.g : 0, match: rd.hit / Math.max(1, rd.hit + skipped.length), on, done, where, next: on ? on + (done ? 1 : 0) : 0, sum: used.map((p) => p.sum).filter(Boolean).join(" ").slice(0, 900), take: [].concat.apply([], used.map((p) => p.take)).slice(0, 5), left: rd.w.length - rd.ptr };
   }
 
   /* ---------- reading session ---------- */
@@ -555,11 +580,12 @@ th { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: u
     starting = false;
     let rec;
     const ref = page && page.text ? page.text : "";
-    try { rec = makeRecognizer(ref, stream, ref ? "page" : ""); } catch (e) { if (stream) stream.getTracks().forEach((t) => t.stop()); toast("Couldn't start listening. Check the key and region."); return; }
+    /* Page reads listen freely, exactly like a read without a photo, and the app does the matching itself. Handing Azure many pages as a script made the marker run ahead of him (2026-12-28). */
+    try { rec = makeRecognizer("", stream, ""); } catch (e) { if (stream) stream.getTracks().forEach((t) => t.stop()); toast("Couldn't start listening. Check the key and region."); return; }
     sess = { t: Date.now(), rec, stream, ac, n: 0, accSum: 0, flu: 0, pro: 0, proN: 0, pron: 0, dur: 0, low: [], ref, said: [], page: ref ? page : null };
     if (stream && ac) { try { const an = ac.createAnalyser(); an.fftSize = 256; an.smoothingTimeConstant = 0.75; ac.createMediaStreamSource(stream).connect(an); if (ac.state === "suspended") ac.resume(); vizLoop(an); } catch (e) {} }
     const live = $("live"); live.replaceChildren(); live.hidden = false; live.scrollTop = 0;
-    const rd = ref ? layPage(live, ref) : null; live.classList.toggle("page", !!rd); sess.rd = rd;
+    const rd = ref ? layPage(live, ref, page.resume || 0) : null; live.classList.toggle("page", !!rd); sess.rd = rd;
     const part = el("span", "part"); if (!rd) live.append(part);
     rec.recognizing = (s, e) => { if (rd) { followPage(rd, e.result.text); return; } part.textContent = " " + e.result.text; live.scrollTop = live.scrollHeight; };
     const me = sess;
@@ -582,7 +608,7 @@ th { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: u
       if (me.first == null) me.first = r.off; me.end = r.off + r.dur;
       if (rd) markPage(rd, heard); else live.scrollTop = live.scrollHeight;
     };
-    const failed = (m) => { const hadRef = sess && sess.ref; stop(true); if (hadRef) { page = null; render(); toast("Listening against the page photo failed, so I cleared it. Tap the button to read without it."); } else toast(m); };
+    const failed = (m) => { stop(true); toast(m); };
     rec.canceled = (s, e) => { if (sess && e.errorDetails) failed(cancelMessage(e)); };
     rec.startContinuousRecognitionAsync(() => { render(); }, (err) => { failed(cancelMessage({ errorDetails: String(err) })); });
     tick = setInterval(renderTimer, 500);
@@ -604,10 +630,10 @@ th { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: u
     const r = { t: s.t, seconds, book: S.book, words: s.n, acc: Math.round(s.accSum / s.n), flu: Math.round(s.flu / s.n), pron: Math.round(s.pron / s.n),
       pro: s.proN ? Math.round(s.pro / s.proN) : null, wpm: s.end > s.first ? Math.round(s.n / ((s.end - s.first) / 600000000)) : s.dur ? Math.round(s.n / (s.dur / 600000000)) : Math.round(s.n / (seconds / 60)) };
     const seen = new Set(), low = s.low.sort((a, b) => a.a - b.a).filter((x) => { const k = norm(x.w); if (k.length < 4 || seen.has(k)) return false; seen.add(k); return true; }).slice(0, 6);
-    const pg = s.page, al = s.ref ? alignPage(s.ref, s.said) : null, fits = al && al.match >= 0.5 && al.heard >= 0.5;
-    if (pg) { if (pg.sum.length) r.sum = pg.sum.join(" ").slice(0, 900); if (pg.take.length) r.take = pg.take.slice(0, 5); if (fits) { r.skip = al.skipped.length; r.said = Math.round(al.match * 100); } if (s.rd && s.rd.due >= 3) r.pz = [s.rd.kept, s.rd.due]; }
-    const nextPage = pg && pg.last ? pg.last + (fits && al.cover > 0.8 ? 1 : 0) : 0;
-    page = null;
+    const pg = s.page, al = s.rd && pg ? pageResult(s.rd, pg) : null, fits = !!al && al.hit >= 10 && al.heard >= 0.5;
+    if (pg) { if (fits && al.sum) r.sum = al.sum; if (fits && al.take.length) r.take = al.take; if (fits) { r.skip = al.skipped.length; r.said = Math.round(al.match * 100); } if (s.rd && s.rd.due >= 3) r.pz = [s.rd.kept, s.rd.due]; }
+    const nextPage = fits ? al.next : 0;
+    if (pg) { if (fits) pg.resume = s.rd.ptr; page = fits && al.left < 20 ? null : pg; }
     let saved = false;
     const save = (page) => {
       if (saved) return; saved = true;
@@ -625,6 +651,7 @@ th { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: u
       sh.append(tiles);
       sh.append(el("p", "muted small", "The grade weighs accuracy 30, pronunciation 30, phrasing 25 and pace 15, the same way every time. Full marks for pace is 150 to 180 words a minute. Sounds are judged against American English."));
       if (pg) {
+        if (fits && al.on) sh.append(el("p", "small", al.done ? "You finished page " + al.on + "." + (al.left >= 20 ? " The next page is ready when you are." : "") : "You stopped on page " + al.on + al.where + ". Next time the marker starts from there."));
         if (fits) sh.append(el("p", "small", al.skipped.length ? "Checked against your page. Skipped or changed: " + al.skipped.slice(0, 10).join(", ") + (al.skipped.length > 10 ? " and " + (al.skipped.length - 10) + " more" : "") + "." : "Checked against your page. You said every word."));
         else sh.append(el("p", "muted small", "What you read didn't line up with the page photo, so this read was graded on its own."));
         if (r.pz) sh.append(el("p", "small", "Punctuation: you paused at " + r.pz[0] + " of " + r.pz[1] + " commas and full stops." + (r.pz[0] < r.pz[1] ? " The ones you ran through are marked in red on the page." : "")));
@@ -633,8 +660,13 @@ th { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: u
       if (low.length) { sh.append(el("p", "small", "Added to your practice list: " + low.map((x) => x.w.toLowerCase()).join(", ") + ".")); }
       const lab = el("label", "f", "What page are you on now?");
       const inp = el("input", "field"); inp.id = "finishPage"; inp.type = "number"; inp.inputMode = "numeric"; inp.min = "1"; inp.max = "5000"; inp.value = String(nextPage > S.page ? nextPage : S.page || ""); lab.append(inp);
-      const b = el("button", "btn", "Save"); b.type = "button"; b.addEventListener("click", () => save(Math.min(5000, Math.max(0, parseInt(inp.value, 10) || 0))));
-      sh.append(lab, b);
+      const b = el("button", "btn", "Save"); b.type = "button"; const warn = el("p", "small lo"); warn.hidden = true; let asked = -1;
+      b.addEventListener("click", () => {
+        const v = Math.min(5000, Math.max(0, parseInt(inp.value, 10) || 0)), jump = v - S.page;
+        if (jump > maxPages(r.words) && asked !== v) { asked = v; warn.hidden = false; warn.textContent = "That would be " + jump + " pages in " + Math.max(1, Math.round(seconds / 60)) + (seconds < 90 ? " minute" : " minutes") + " of reading aloud. If you read the rest silently, tap Save again. If not, correct the page."; b.textContent = "Save anyway"; return; }
+        save(v);
+      });
+      sh.append(lab, warn, b);
     }, () => save(0));
   }
   $("recBtn").addEventListener("click", () => { if (sess) stop(false); else start(); });
