@@ -333,7 +333,7 @@ th { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: u
   }
   function switchBook(title) {
     syncShelf(); const b = S.books.find((x) => x.title === title); if (!b) return;
-    S.book = b.title; S.page = b.page || 0; S.total = b.total || 0; S.deadline = b.deadline || ""; page = (S.shots && S.shots[S.book]) || null; persist(); render(); window.scrollTo(0, 0); toast("Now reading " + b.title + ".");
+    S.book = b.title; S.page = b.page || 0; S.total = b.total || 0; S.deadline = b.deadline || ""; page = buildPage((S.shots && S.shots[S.book]) || null); persist(); render(); window.scrollTo(0, 0); toast("Now reading " + b.title + ".");
   }
   function renderShelf(on) {
     const box = $("shelf"); box.replaceChildren(); box.hidden = on || !S.key; if (box.hidden) return;
@@ -395,9 +395,18 @@ th { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: u
 
   /* ---------- snap the page: a photo gives the app the real words, a summary, the page number and the book ---------- */
   const PAGE_API = "https://reading-companion-reader.netlify.app/api/page";
-  /* Snapped pages are kept on the phone, per book (S.shots), until he has read them, so closing the app does not lose them. Only the text is kept, never the photo. */
-  let page = (S.shots && S.shots[S.book]) || null, snapping = false;
-  function buildPage(pg) { let n = 0; pg.parts.forEach((x) => { n += countWords(x.text); x.end = n; }); pg.text = pg.parts.map((x) => x.text).join("\n"); return pg; }
+  /* Every snapped page is kept on the phone, per book (S.shots), so the book builds up as he goes and closing the app loses nothing. Only the text is kept, never the photo.
+     parts is every photo in order; done counts the ones he has read to the end. act and text (not saved) are the photos still to read, which is what a read works on. */
+  let page = null, snapping = false;
+  function buildPage(pg) {
+    if (!pg || !Array.isArray(pg.parts)) return null;
+    pg.done = Math.max(0, Math.min(pg.done || 0, pg.parts.length));
+    const act = pg.parts.slice(pg.done), def = (k, v) => Object.defineProperty(pg, k, { value: v, enumerable: false, writable: true, configurable: true }); let n = 0;
+    act.forEach((x) => { n += countWords(x.text); x.end = n; });
+    def("act", act); def("text", act.map((x) => x.text).join("\n"));
+    pg.first = (act.find((x) => x.first) || {}).first || null; pg.last = act.reduce((a, x) => Math.max(a, x.last || x.first || 0), 0) || null;
+    return pg;
+  }
   function keepPage() { if (!S.shots) S.shots = {}; if (page && page.parts.length) S.shots[S.book] = page; else { page = null; delete S.shots[S.book]; } persist(); }
   function shrink(file) {
     return new Promise((ok, no) => {
@@ -408,6 +417,7 @@ th { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: u
     });
   }
   const countWords = (text) => (String(text).match(/[A-Za-z0-9'\u2019]+/g) || []).filter((w) => norm(w.replace(/\u2019/g, "'"))).length;
+  page = buildPage((S.shots && S.shots[S.book]) || null);
   async function snap(file) {
     if (snapping || sess) return; snapping = true; renderSnap(false);
     try {
@@ -419,11 +429,10 @@ th { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: u
       else if (!res.ok) toast("Couldn't read that photo. Try again.");
       else if (!d.readable || !String(d.text || "").trim()) toast("I couldn't read that. Hold the phone flat over the page, in good light, and try again.");
       else {
-        if (!page) page = { text: "", parts: [], first: null, last: null, n: 0, book: null, resume: 0 };
-        page.n++;
-        page.parts.push({ text: String(d.text).trim(), end: 0, first: d.page_first > 0 ? d.page_first : 0, last: d.page_last > 0 ? d.page_last : 0, sum: d.summary ? String(d.summary).slice(0, 600) : "", take: (d.takeaways || []).slice(0, 3).map((t) => String(t).slice(0, 240)) });
-        if (d.page_first > 0 && (page.first == null || d.page_first < page.first)) page.first = d.page_first;
-        if (d.page_last > 0 && (page.last == null || d.page_last > page.last)) page.last = d.page_last;
+        if (!page) page = { parts: [], done: 0, first: null, last: null, book: null, resume: 0 };
+        const same = d.page_first > 0 ? page.parts.findIndex((x) => x.first === d.page_first) : -1;
+        if (same >= 0) { page.parts[same].text = String(d.text).trim(); if (same === page.done) page.resume = 0; toast(same < page.done ? "Page " + d.page_first + " is already saved. Use Go back a page to read it again." : "Page " + d.page_first + " was already saved, so I replaced it."); }
+        else page.parts.push({ text: String(d.text).trim(), end: 0, first: d.page_first > 0 ? d.page_first : 0, last: d.page_last > 0 ? d.page_last : 0, sum: d.summary ? String(d.summary).slice(0, 600) : "", take: (d.takeaways || []).slice(0, 3).map((t) => String(t).slice(0, 240)) });
         const title = String(d.book_title || "").trim().slice(0, 120);
         if (title && norm(title) !== norm(S.book)) page.book = { title, author: String(d.book_author || "").trim().slice(0, 80) };
         buildPage(page); keepPage();
@@ -436,10 +445,12 @@ th { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: u
     const box = $("snap"); box.replaceChildren(); box.hidden = on || !S.key; if (box.hidden) return;
     const chip = (txt, fn) => { const b = el("button", "chip", txt); b.type = "button"; b.addEventListener("click", fn); return b; }, pick = () => $("snapInput").click();
     if (snapping) { box.append(el("p", "muted small", "Reading the page\u2026")); return; }
-    if (!page) { box.append(chip("Snap the page first", pick), el("p", "muted small", "Optional. A photo lets the app grade you on the real words and sum up what you read.")); return; }
-    const words = page.text.split(/\s+/).length, row = el("div", "chips");
-    box.append(el("p", "small", page.resume ? "Ready to continue where you stopped. Tap the button and read on." : "Page ready: " + words + " words" + (page.last ? ", up to page " + page.last : "") + ". Tap the button and read it from the screen."));
-    row.append(chip("Add the next page", pick), chip("Clear", () => { page = null; keepPage(); renderSnap(false); }));
+    const back = () => chip("Go back a page", () => { page.done = Math.max(0, page.done - 1); page.resume = 0; buildPage(page); keepPage(); renderSnap(false); });
+    if (!page || !page.text) { const row = el("div", "chips"); row.append(chip(page ? "Snap the next page" : "Snap the page first", pick)); if (page && page.done > 0) row.append(back()); box.append(row, el("p", "muted small", page ? page.parts.length + (page.parts.length === 1 ? " page" : " pages") + " of this book saved on your phone. You have read them all." : "Optional. A photo lets the app grade you on the real words and sum up what you read.")); return; }
+    const words = countWords(page.text), row = el("div", "chips"), span = page.first ? (page.last > page.first ? "Pages " + page.first + " to " + page.last : "Page " + page.first) + " ready" : "Page ready";
+    box.append(el("p", "small", page.resume ? "Ready to continue" + (page.first ? " on page " + page.first : "") + ", where you stopped. Tap the button and read on." : span + ": " + words + " words. Tap the button and read from the screen."));
+    row.append(chip("Add the next page", pick)); if (page.done > 0) row.append(back());
+    row.append(chip("Clear", () => { if (!confirm("Remove all " + page.parts.length + " saved pages of this book from your phone?")) return; page = null; keepPage(); renderSnap(false); }));
     if (page.book) { const b = page.book; row.append(chip("This looks like " + b.title + ". Switch?", () => { const pg0 = page; page.book = null; delete S.shots[S.book]; setTimeout(() => { page = pg0; keepPage(); renderSnap(false); }, 0); if (S.books.some((x) => x.title === b.title)) switchBook(b.title); else { syncShelf(); S.book = b.title; S.page = page.first || 1; S.total = 0; S.deadline = ""; persist(); render(); toast("Added " + b.title + " to your books."); } })); }
     box.append(row);
   }
@@ -516,7 +527,7 @@ th { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: u
   /* After a read: what was skipped, how much of what he said was on the page, and the page he stopped on, worked out from the last word he reached. */
   function pageResult(rd, pg) {
     const skipped = []; for (let i = rd.start; i < rd.ptr; i++) if (rd.el[i].classList.contains("skip")) skipped.push(rd.el[i].textContent.toLowerCase());
-    const parts = pg.parts || [], stop = rd.ptr - 1, find = (x) => { const i = parts.findIndex((p) => x < p.end); return i < 0 ? parts.length - 1 : i; };
+    const parts = pg.act || [], stop = rd.ptr - 1, find = (x) => { const i = parts.findIndex((p) => x < p.end); return i < 0 ? parts.length - 1 : i; };
     const i = find(stop), i0 = find(rd.start), pt = parts[i], a = i > 0 ? parts[i - 1].end : 0;
     let on = 0, done = false, where = "";
     if (pt && stop >= rd.start) {
@@ -638,7 +649,7 @@ th { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: u
     if (pg) { if (fits && al.sum) r.sum = al.sum; if (fits && al.take.length) r.take = al.take; if (fits) { r.skip = al.skipped.length; r.said = Math.round(al.match * 100); } if (s.rd && s.rd.due >= 3) r.pz = [s.rd.kept, s.rd.due]; }
     const nextPage = fits ? al.next : 0;
     if (pg) {
-      if (fits) { pg.resume = s.rd.ptr; let prev = 0; while (pg.parts.length && pg.parts[0].end - prev <= pg.resume + (pg.parts.length === 1 ? 19 : 0)) { const gone = pg.parts.shift(); pg.resume = Math.max(0, pg.resume - (gone.end - prev)); prev = gone.end; if (pg.first) pg.first = (gone.last || pg.first) + 1; } buildPage(pg); }
+      if (fits) { pg.resume = s.rd.ptr; let prev = 0; while (pg.act.length && pg.act[0].end - prev <= pg.resume + (pg.act.length === 1 ? 19 : 0)) { const gone = pg.act.shift(); pg.resume = Math.max(0, pg.resume - (gone.end - prev)); prev = gone.end; pg.done++; } buildPage(pg); }
       page = pg; keepPage();
     }
     let saved = false;
@@ -737,7 +748,7 @@ th { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: u
   }
 
   /* ---------- history lives on this phone: copy it out, paste it in ---------- */
-  const packData = () => "RC1:" + btoa(unescape(encodeURIComponent(JSON.stringify(S))));
+  const packData = () => "RC1:" + btoa(unescape(encodeURIComponent(JSON.stringify(Object.assign({}, S, { shots: undefined })))));
   function restoreData(text) {
     // Tolerant on purpose: pasted text can arrive twice, with spaces, line breaks or without its prefix.
     let d = null;
