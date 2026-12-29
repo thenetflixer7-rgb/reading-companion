@@ -212,6 +212,7 @@ th { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: u
       <div class="today" id="goal"></div>
       <div class="snap" id="snap" hidden></div>
       <input type="file" id="snapInput" accept="image/*" capture="environment" hidden>
+      <input type="file" id="snapMany" accept="image/*" multiple hidden>
     </div>
     <div class="card day" id="day" hidden></div>
     <div class="block shelf" id="shelf" hidden></div>
@@ -397,7 +398,7 @@ th { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: u
   const PAGE_API = "https://reading-companion-reader.netlify.app/api/page";
   /* Every snapped page is kept on the phone, per book (S.shots), so the book builds up as he goes and closing the app loses nothing. Only the text is kept, never the photo.
      parts is every photo in order; done counts the ones he has read to the end. act and text (not saved) are the photos still to read, which is what a read works on. */
-  let page = null, snapping = false;
+  let page = null;
   function buildPage(pg) {
     if (!pg || !Array.isArray(pg.parts)) return null;
     pg.done = Math.max(0, Math.min(pg.done || 0, pg.parts.length));
@@ -418,38 +419,55 @@ th { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: u
   }
   const countWords = (text) => (String(text).match(/[A-Za-z0-9'\u2019]+/g) || []).filter((w) => norm(w.replace(/\u2019/g, "'"))).length;
   page = buildPage((S.shots && S.shots[S.book]) || null);
-  async function snap(file) {
-    if (snapping || sess) return; snapping = true; renderSnap(false);
-    try {
-      const b64 = await shrink(file);
-      const res = await fetch(PAGE_API, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ images: [b64], book: S.book }) });
-      const d = await res.json().catch(() => ({}));
-      if (res.status === 503) toast("The page reader isn't switched on yet.");
-      else if (res.status === 429) toast("Too many pages at once. Wait a minute and try again.");
-      else if (!res.ok) toast("Couldn't read that photo. Try again.");
-      else if (!d.readable || !String(d.text || "").trim()) toast("I couldn't read that. Hold the phone flat over the page, in good light, and try again.");
-      else {
-        if (!page) page = { parts: [], done: 0, first: null, last: null, book: null, resume: 0 };
-        const same = d.page_first > 0 ? page.parts.findIndex((x) => x.first === d.page_first) : -1;
-        if (same >= 0) { page.parts[same].text = String(d.text).trim(); if (same === page.done) page.resume = 0; toast(same < page.done ? "Page " + d.page_first + " is already saved. Use Go back a page to read it again." : "Page " + d.page_first + " was already saved, so I replaced it."); }
-        else page.parts.push({ text: String(d.text).trim(), end: 0, first: d.page_first > 0 ? d.page_first : 0, last: d.page_last > 0 ? d.page_last : 0, sum: d.summary ? String(d.summary).slice(0, 600) : "", take: (d.takeaways || []).slice(0, 3).map((t) => String(t).slice(0, 240)) });
-        const title = String(d.book_title || "").trim().slice(0, 120);
-        if (title && norm(title) !== norm(S.book)) page.book = { title, author: String(d.book_author || "").trim().slice(0, 80) };
-        buildPage(page); keepPage();
-      }
-    } catch (e) { toast("Couldn't reach the page reader. Check your connection."); }
-    snapping = false; renderSnap(!!sess);
+  /* Photos go into a queue and are read one after another in the background, so he can keep snapping (or choose a whole batch from his photo library) without waiting. */
+  const queue = []; let pumping = false, batch = 0, batchBad = 0;
+  const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+  function enqueue(files) { const l = [].slice.call(files || []).filter((f) => f && /^image\//.test(f.type || "image/")); if (!l.length) return; l.forEach((f) => queue.push(f)); batch += l.length; renderSnap(!!sess); pump(); }
+  async function pump() {
+    if (pumping) return; pumping = true;
+    while (queue.length) {
+      if (sess) { await wait(1000); continue; }
+      let ok = false; try { ok = await readPhoto(queue[0]); } catch (e) { ok = false; }
+      if (!ok) batchBad++;
+      queue.shift(); renderSnap(!!sess);
+    }
+    const n = batch, bad = batchBad; pumping = false; batch = 0; batchBad = 0; renderSnap(!!sess);
+    if (bad) toast(bad === n ? (n === 1 ? "I couldn't read that. Hold the phone flat over the page, in good light, and try again." : "I couldn't read those photos. Check your connection and try again.") : bad + (bad === 1 ? " photo" : " photos") + " couldn't be read. Snap " + (bad === 1 ? "that page" : "those pages") + " again.");
+    else if (n > 1) toast("All " + n + " pages are read and ready.");
   }
-  $("snapInput").addEventListener("change", (e) => { const f = e.target.files && e.target.files[0]; e.target.value = ""; if (f) snap(f); });
+  async function readPhoto(file) {
+    const b64 = await shrink(file); let res = null, d = {};
+    for (let tries = 0; tries < 4; tries++) {
+      res = await fetch(PAGE_API, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ images: [b64], book: S.book }) });
+      if (res.status !== 429) break; await wait(20000);
+    }
+    d = await res.json().catch(() => ({}));
+    if (res.status === 503) { toast("The page reader isn't switched on yet."); return false; }
+    if (!res.ok || !d.readable || !String(d.text || "").trim()) return false;
+    if (!page) page = { parts: [], done: 0, first: null, last: null, book: null, resume: 0 };
+    const same = d.page_first > 0 ? page.parts.findIndex((x) => x.first === d.page_first) : -1;
+    if (same >= 0) { page.parts[same].text = String(d.text).trim(); if (same === page.done) page.resume = 0; if (same < page.done) toast("Page " + d.page_first + " is already saved. Use Go back a page to read it again."); }
+    else {
+      page.parts.push({ text: String(d.text).trim(), end: 0, first: d.page_first > 0 ? d.page_first : 0, last: d.page_last > 0 ? d.page_last : 0, sum: d.summary ? String(d.summary).slice(0, 600) : "", take: (d.takeaways || []).slice(0, 3).map((t) => String(t).slice(0, 240)) });
+      /* Keep unread pages in page order, whatever order the photos arrived in. A page with no number stays right after the photo before it. */
+      if (!page.resume) { const un = page.parts.slice(page.done); let k = 0; un.forEach((x) => { k = x.first || k + 0.01; x.k = k; }); un.sort((x, y) => x.k - y.k); un.forEach((x) => { delete x.k; }); page.parts = page.parts.slice(0, page.done).concat(un); }
+    }
+    const title = String(d.book_title || "").trim().slice(0, 120);
+    if (title && norm(title) !== norm(S.book)) page.book = { title, author: String(d.book_author || "").trim().slice(0, 80) };
+    buildPage(page); keepPage();
+    return true;
+  }
+  $("snapInput").addEventListener("change", (e) => { const f = [].slice.call(e.target.files || []); e.target.value = ""; enqueue(f); });
+  $("snapMany").addEventListener("change", (e) => { const f = [].slice.call(e.target.files || []); e.target.value = ""; enqueue(f); });
   function renderSnap(on) {
     const box = $("snap"); box.replaceChildren(); box.hidden = on || !S.key; if (box.hidden) return;
-    const chip = (txt, fn) => { const b = el("button", "chip", txt); b.type = "button"; b.addEventListener("click", fn); return b; }, pick = () => $("snapInput").click();
-    if (snapping) { box.append(el("p", "muted small", "Reading the page\u2026")); return; }
+    const chip = (txt, fn) => { const b = el("button", "chip", txt); b.type = "button"; b.addEventListener("click", fn); return b; }, pick = () => $("snapInput").click(), many = () => chip("Choose photos", () => $("snapMany").click());
+    if (queue.length) box.append(el("p", "small", batch > 1 ? "Reading your pages: " + (batch - queue.length) + " of " + batch + " done. You can keep snapping." : "Reading the page\u2026 You can snap the next one."));
     const back = () => chip("Go back a page", () => { page.done = Math.max(0, page.done - 1); page.resume = 0; buildPage(page); keepPage(); renderSnap(false); });
-    if (!page || !page.text) { const row = el("div", "chips"); row.append(chip(page ? "Snap the next page" : "Snap the page first", pick)); if (page && page.done > 0) row.append(back()); box.append(row, el("p", "muted small", page ? page.parts.length + (page.parts.length === 1 ? " page" : " pages") + " of this book saved on your phone. You have read them all." : "Optional. A photo lets the app grade you on the real words and sum up what you read.")); return; }
+    if (!page || !page.text) { const row = el("div", "chips"); row.append(chip(page ? "Snap the next page" : "Snap the page first", pick), many()); if (page && page.done > 0) row.append(back()); box.append(row, el("p", "muted small", page ? page.parts.length + (page.parts.length === 1 ? " page" : " pages") + " of this book saved on your phone. You have read them all." : "Optional. A photo lets the app grade you on the real words and sum up what you read. Choose photos takes several at once.")); return; }
     const words = countWords(page.text), row = el("div", "chips"), span = page.first ? (page.last > page.first ? "Pages " + page.first + " to " + page.last : "Page " + page.first) + " ready" : "Page ready";
     box.append(el("p", "small", page.resume ? "Ready to continue" + (page.first ? " on page " + page.first : "") + ", where you stopped. Tap the button and read on." : span + ": " + words + " words. Tap the button and read from the screen."));
-    row.append(chip("Add the next page", pick)); if (page.done > 0) row.append(back());
+    row.append(chip("Add the next page", pick), many()); if (page.done > 0) row.append(back());
     row.append(chip("Clear", () => { if (!confirm("Remove all " + page.parts.length + " saved pages of this book from your phone?")) return; page = null; keepPage(); renderSnap(false); }));
     if (page.book) { const b = page.book; row.append(chip("This looks like " + b.title + ". Switch?", () => { const pg0 = page; page.book = null; delete S.shots[S.book]; setTimeout(() => { page = pg0; keepPage(); renderSnap(false); }, 0); if (S.books.some((x) => x.title === b.title)) switchBook(b.title); else { syncShelf(); S.book = b.title; S.page = page.first || 1; S.total = 0; S.deadline = ""; persist(); render(); toast("Added " + b.title + " to your books."); } })); }
     box.append(row);
