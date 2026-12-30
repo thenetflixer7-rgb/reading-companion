@@ -156,7 +156,9 @@ textarea.field { height: 120px; padding: 12px 16px; font-size: 13px; resize: non
 .live .pw.again { border-bottom: 2px dotted var(--warn); }
 .live .pw.now { background: var(--mark); color: var(--mark-ink); }
 .key { margin: 6px 2px 0; font-size: 14px; color: var(--muted); } .key summary { cursor: pointer; padding: 6px 0; } .key p { margin: 6px 0; color: var(--ink); } .key p.muted { color: var(--muted); }
-.live:not(.page) + .key, .live[hidden] + .key { display: none; }
+.live:not(.page) ~ .key, .live[hidden] ~ .key, .live:not(.page) ~ .wtip, .live[hidden] ~ .wtip { display: none; }
+.wtip { margin-top: 8px; padding: 12px 14px; border: 1.5px solid var(--line); border-radius: 14px; background: var(--surface); } .wtip p { margin: 0 0 10px; }
+.live .pick { outline: 2px solid var(--ink); outline-offset: 1px; }
 .key .pw { border-radius: 3px; padding: 0 1px; } .key .pw.bad { color: var(--accent); text-decoration: underline wavy var(--accent); text-underline-offset: 4px; } .key .pw.skip { color: var(--accent); text-decoration: line-through; } .key .pw.again { border-bottom: 2px dotted var(--warn); } .key .pw.now { background: var(--mark); color: var(--mark-ink); }
 .key .pt.miss { background: var(--accent); color: var(--accent-ink); border-radius: 3px; padding: 0 3px; font-weight: 700; }
 .live .pt.miss { background: var(--accent); color: var(--accent-ink); border-radius: 3px; padding: 0 3px; font-weight: 700; }
@@ -224,8 +226,9 @@ th { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: u
       <input type="file" id="snapMany" accept="image/*" multiple hidden>
     </div>
     <div class="live" id="live" hidden aria-live="off"></div>
+    <div class="wtip" id="wtip" hidden aria-live="polite"></div>
     <details class="key">
-      <summary>What the marks mean</summary>
+      <summary>What the marks mean. Tap a word for more</summary>
       <p><span class="pw now">Yellow</span> is where you are right now.</p>
       <p><span class="pw bad">Red wavy line</span>: you said the word, but the sound scored under 60.</p>
       <p><span class="pw skip">Red and crossed out</span>: the app did not hear this word. Either you skipped it or it misheard you.</p>
@@ -518,6 +521,22 @@ th { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: u
     while (i < n && j < m) { if (ref[a + i] === said[j]) { out.push([a + i, j]); i++; j++; } else if (dp[(i + 1) * W + j] >= dp[i * W + j + 1]) i++; else j++; }
     return out;
   }
+  /* Tap a word on the page after a read and the page says why it is marked (his request, 2026-12-29: feedback on the text itself, not another report). */
+  function closeTip() { const t = $("wtip"); if (t) { t.hidden = true; t.replaceChildren(); } const o = document.querySelector("#live .pick"); if (o) o.classList.remove("pick"); }
+  function wordTip(e) {
+    const t = $("wtip"), fb = e.fb || {}, isPt = e.classList.contains("pt"), word = e.textContent, id = norm(word.replace(/\u2019/g, "'")).replace(/^'+|'+$/g, "");
+    closeTip(); e.classList.add("pick");
+    const chip = (txt, fn) => { const b = el("button", "chip", txt); b.type = "button"; b.addEventListener("click", fn); return b; }, row = el("div", "chips");
+    let msg;
+    if (isPt) msg = "You ran through this pause: about " + Math.max(0, fb.ms || 0) + " milliseconds. " + (fb.need === 2 ? "A full stop wants a short breath, a quarter of a second or more." : "A comma wants a brief stop, just over a tenth of a second.");
+    else if (e.classList.contains("skip")) msg = "\u201C" + word + "\u201D: I did not hear this word. " + (fb.heard ? "In its place I heard \u201C" + fb.heard + "\u201D." : "I heard nothing in its place, so you may have skipped it or said it too softly.");
+    else if (isFinite(fb.a)) { const a = Math.round(fb.a); msg = "\u201C" + word + "\u201D scored " + a + " out of 100. " + (a < 60 ? "You said it, but the sound was not clear. Listen, then practise it." : a < 80 ? "Close. One sound in it was a little off." : "Clear."); }
+    else msg = "\u201C" + word + "\u201D: not read yet.";
+    if (fb.again && !isPt) msg += " You went back and read this part again.";
+    t.append(el("p", "small", msg));
+    if (!isPt) { row.append(chip("Hear it", () => say(word, 0.85))); if (isFinite(fb.a) && fb.a < 80 && S.words[id]) row.append(chip("Practise it", () => practise(id))); }
+    row.append(chip("Close", closeTip)); t.append(row); t.hidden = false;
+  }
   function layPage(box, text, start) {
     const rd = { box, el: [], w: [], num: [], need: [], pt: [], ptr: 0, start: 0, now: -1, seen: 0, g: 0, hit: 0, prev: null, kept: 0, due: 0, rep: [] };
     const ABBR = /^(mr|mrs|ms|dr|st|vs|jr|sr|etc|prof|no)$/;
@@ -537,11 +556,13 @@ th { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: u
       });
       box.append(p);
     });
+    if (box.id === "live") closeTip();
     if (!rd.el.length) return null;
     if (start > 0 && start < rd.el.length) { rd.ptr = rd.start = rd.seen = start; for (let i = 0; i < start; i++) rd.el[i].classList.add("seen"); requestAnimationFrame(() => { box.scrollTop = Math.max(0, rd.el[start].offsetTop - box.clientHeight * 0.3); }); }
     return rd;
   }
   /* Between reads, the unread pages sit on the Read tab, dimmed up to where he stopped, so he can see they are saved. */
+  $("live").addEventListener("click", (ev) => { if (sess || !$("live").classList.contains("page")) return; const e = ev.target.closest && ev.target.closest(".pw, .pt.miss"); if (e) wordTip(e); });
   function showPage() {
     if (sess) return; const live = $("live");
     if (page && page.text) { live.replaceChildren(); live.classList.add("page"); live.hidden = false; live.scrollTop = 0; layPage(live, page.text, page.resume || 0); }
@@ -572,13 +593,15 @@ th { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: u
   /* heard: [{ w, a, off, end }] for one finished phrase, times in Azure ticks (10,000 a millisecond). */
   function markPage(rd, heard) {
     const pr = placeWords(rd, heard.map((h) => h.w), true), ptr0 = rd.ptr, used = new Set(pr.map((x) => x[1]));
+    let pj = -1;
     for (const [k, j] of pr) {
-      const h = heard[j], g = rd.g + j;
-      if (k - rd.ptr <= 12) for (let x = rd.ptr; x < k; x++) { rd.el[x].classList.add("seen"); if (!rd.num[x]) rd.el[x].classList.add("skip"); }
+      const h = heard[j], g = rd.g + j, extra = heard.slice(pj + 1, j).map((q) => q.w).join(" "); pj = j;
+      if (k - rd.ptr <= 12) for (let x = rd.ptr; x < k; x++) { rd.el[x].classList.add("seen"); if (!rd.num[x]) { rd.el[x].classList.add("skip"); if (!rd.el[x].fb) rd.el[x].fb = { heard: extra }; } }
       rd.el[k].classList.add("seen", h.a >= 80 ? "ok" : h.a >= 60 ? "mid" : "bad");
+      rd.el[k].fb = { a: Math.min(h.a, rd.el[k].fb && isFinite(rd.el[k].fb.a) ? rd.el[k].fb.a : 100) };
       const pv = rd.prev;
       if (pv && pv.k === k - 1 && pv.g === g - 1 && rd.need[pv.k] && isFinite(h.off) && isFinite(pv.end)) {
-        if (h.off >= pv.end) { rd.due++; if ((h.off - pv.end) / 10000 >= (rd.need[pv.k] === 2 ? 250 : 120)) rd.kept++; else rd.pt[pv.k].classList.add("miss"); }
+        if (h.off >= pv.end) { rd.due++; if ((h.off - pv.end) / 10000 >= (rd.need[pv.k] === 2 ? 250 : 120)) rd.kept++; else { rd.pt[pv.k].classList.add("miss"); rd.pt[pv.k].fb = { ms: Math.round((h.off - pv.end) / 10000), need: rd.need[pv.k] }; } }
       }
       rd.prev = { k, g, end: h.end }; rd.ptr = k + 1; rd.hit++;
     }
@@ -587,7 +610,7 @@ th { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: u
       if (used.has(j)) { j++; continue; }
       let e = j; while (e < heard.length && !used.has(e)) e++;
       const run = heard.slice(j, e).map((h) => h.w), lo = Math.max(rd.start, ptr0 - 30);
-      if (run.length >= 3) for (let q = rd.ptr - run.length; q >= lo; q--) { if (run.every((w, i) => rd.w[q + i] === w)) { rd.rep.push(q + run.length - 1); for (let i = 0; i < run.length; i++) rd.el[q + i].classList.add("again"); break; } }
+      if (run.length >= 3) for (let q = rd.ptr - run.length; q >= lo; q--) { if (run.every((w, i) => rd.w[q + i] === w)) { rd.rep.push(q + run.length - 1); for (let i = 0; i < run.length; i++) { rd.el[q + i].classList.add("again"); (rd.el[q + i].fb || (rd.el[q + i].fb = {})).again = true; } break; } }
       j = e;
     }
     rd.g += heard.length;
