@@ -475,6 +475,7 @@ th { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: u
     const words = countWords(page.text), row = el("div", "chips"), span = page.first ? (page.last > page.first ? "Pages " + page.first + " to " + page.last : "Page " + page.first) + " ready" : "Page ready";
     box.append(el("p", "small", page.resume ? "Your pages are saved. The marker starts where you stopped. Tap the button and read on." : span + ": " + words + " words. Tap the button and read from the screen."));
     row.append(chip("Add the next page", pick), many()); if (page.done > 0) row.append(back());
+    row.append(chip("Skip ahead a page", () => { page.done = Math.min(page.parts.length, page.done + 1); page.resume = 0; buildPage(page); keepPage(); showPage(); renderSnap(false); }));
     row.append(chip("Clear", () => { if (!confirm("Remove all " + page.parts.length + " saved pages of this book from your phone?")) return; page = null; keepPage(); showPage(); renderSnap(false); }));
     if (page.book) { const b = page.book; row.append(chip("This looks like " + b.title + ". Switch?", () => { const pg0 = page; page.book = null; delete S.shots[S.book]; setTimeout(() => { page = pg0; keepPage(); showPage(); renderSnap(false); }, 0); if (S.books.some((x) => x.title === b.title)) switchBook(b.title); else { syncShelf(); S.book = b.title; S.page = page.first || 1; S.total = 0; S.deadline = ""; persist(); render(); toast("Added " + b.title + " to your books."); } })); }
     box.append(row);
