@@ -155,6 +155,10 @@ textarea.field { height: 120px; padding: 12px 16px; font-size: 13px; resize: non
 .live .pw.skip { color: var(--accent); text-decoration: line-through; }
 .live .pw.again { border-bottom: 2px dotted var(--warn); }
 .live .pw.now { background: var(--mark); color: var(--mark-ink); }
+.key { margin: 6px 2px 0; font-size: 14px; color: var(--muted); } .key summary { cursor: pointer; padding: 6px 0; } .key p { margin: 6px 0; color: var(--ink); } .key p.muted { color: var(--muted); }
+.live:not(.page) + .key, .live[hidden] + .key { display: none; }
+.key .pw { border-radius: 3px; padding: 0 1px; } .key .pw.bad { color: var(--accent); text-decoration: underline wavy var(--accent); text-underline-offset: 4px; } .key .pw.skip { color: var(--accent); text-decoration: line-through; } .key .pw.again { border-bottom: 2px dotted var(--warn); } .key .pw.now { background: var(--mark); color: var(--mark-ink); }
+.key .pt.miss { background: var(--accent); color: var(--accent-ink); border-radius: 3px; padding: 0 3px; font-weight: 700; }
 .live .pt.miss { background: var(--accent); color: var(--accent-ink); border-radius: 3px; padding: 0 3px; font-weight: 700; }
 .card { background: var(--surface); border: 1px solid var(--line); border-radius: 18px; padding: 20px; display: flex; flex-direction: column; gap: 14px; }
 .field { width: 100%; height: 52px; padding: 0 16px; border-radius: 14px; border: 1.5px solid var(--line); background: var(--surface); font-size: 17px; }
@@ -220,6 +224,15 @@ th { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: u
       <input type="file" id="snapMany" accept="image/*" multiple hidden>
     </div>
     <div class="live" id="live" hidden aria-live="off"></div>
+    <details class="key">
+      <summary>What the marks mean</summary>
+      <p><span class="pw now">Yellow</span> is where you are right now.</p>
+      <p><span class="pw bad">Red wavy line</span>: you said the word, but the sound scored under 60.</p>
+      <p><span class="pw skip">Red and crossed out</span>: the app did not hear this word. Either you skipped it or it misheard you.</p>
+      <p><span class="pt miss">,</span> <span class="pt miss">.</span> A red comma or full stop: you ran through the pause.</p>
+      <p><span class="pw again">Dotted line</span>: you went back and read these words again.</p>
+      <p class="muted">Numbers are followed but never crossed out. The app judges against American English and can mishear, so one odd mark is not a verdict.</p>
+    </details>
     <div class="card day" id="day" hidden></div>
     <div class="block shelf" id="shelf" hidden></div>
 
@@ -424,7 +437,23 @@ th { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: u
       img.src = url;
     });
   }
-  const countWords = (text) => (String(text).match(/[A-Za-z0-9'\u2019]+/g) || []).filter((w) => norm(w.replace(/\u2019/g, "'"))).length;
+  /* A number printed in figures ("160", "1.5") is heard as words ("one hundred sixty", "one point five"), so each one stands for several spoken words.
+     Until 2026-12-29 figures were ignored, and on a page full of them (his page 44) the words around them were struck out as skipped. */
+  const N1 = "zero one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen sixteen seventeen eighteen nineteen".split(" "), N10 = "x x twenty thirty forty fifty sixty seventy eighty ninety".split(" ");
+  const under100 = (n) => n < 20 ? [N1[n]] : n % 10 ? [N10[Math.floor(n / 10)], N1[n % 10]] : [N10[n / 10]];
+  const under1000 = (n) => (n >= 100 ? [N1[Math.floor(n / 100)], "hundred"] : []).concat(n % 100 || n < 100 ? under100(n % 100) : []);
+  function numWords(tok) {
+    const m = String(tok).match(/(\d[\d,]*)(?:\.(\d+))?/); if (!m) return [];
+    const raw = m[1].replace(/,/g, ""), n = Number(raw), dec = m[2] ? ["point"].concat(m[2].split("").map((d) => N1[+d])) : []; let out;
+    if (raw.length > 9) out = raw.split("").map((d) => N1[+d]);
+    else if (!m[2] && raw === m[1] && n >= 1100 && n <= 2099 && !(n >= 2000 && n <= 2009)) out = under100(Math.floor(n / 100)).concat(n % 100 === 0 ? ["hundred"] : n % 100 < 10 ? ["oh", N1[n % 100]] : under100(n % 100));
+    else { out = []; const mil = Math.floor(n / 1e6), th = Math.floor(n / 1000) % 1000, r = n % 1000; if (mil) out = out.concat(under1000(mil), "million"); if (th) out = out.concat(under1000(th), "thousand"); if (r || !out.length) out = out.concat(under1000(r)); }
+    return out.concat(dec);
+  }
+  const TOKENS = () => /(\d+(?:,\d{3})*(?:\.\d+)?(?:st|nd|rd|th|s|['\u2019]s)?(?![A-Za-z0-9]))|([A-Za-z0-9'\u2019]+)|(\s+)|([^A-Za-z0-9'\u2019\s]+)/g;
+  const wordIds = (num, word) => { if (num) return numWords(num); const id = norm(word.replace(/\u2019/g, "'")).replace(/^'+|'+$/g, ""); return id ? [id] : []; };
+  const saidIds = (w) => /\d/.test(w) ? numWords(w) : norm(w).split("-").map((x) => x.replace(/^'+|'+$/g, "")).filter(Boolean);
+  const countWords = (text) => { let n = 0; String(text).replace(TOKENS(), (m0, num, word) => { if (num || word) n += wordIds(num, word).length; return ""; }); return n; };
   page = buildPage((S.shots && S.shots[S.book]) || null);
   /* Photos go into a queue and are read one after another in the background, so he can keep snapping (or choose a whole batch from his photo library) without waiting. */
   const queue = []; let pumping = false, batch = 0, batchBad = 0;
@@ -490,13 +519,13 @@ th { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: u
     return out;
   }
   function layPage(box, text, start) {
-    const rd = { box, el: [], w: [], need: [], pt: [], ptr: 0, start: 0, now: -1, seen: 0, g: 0, hit: 0, prev: null, kept: 0, due: 0, rep: [] };
+    const rd = { box, el: [], w: [], num: [], need: [], pt: [], ptr: 0, start: 0, now: -1, seen: 0, g: 0, hit: 0, prev: null, kept: 0, due: 0, rep: [] };
     const ABBR = /^(mr|mrs|ms|dr|st|vs|jr|sr|etc|prof|no)$/;
     String(text).split(/\n+/).forEach((par) => {
       if (!par.trim()) return;
       const p = el("p"); let adj = false;
-      par.replace(/([A-Za-z0-9'\u2019]+)|(\s+)|([^A-Za-z0-9'\u2019\s]+)/g, (m0, word, sp, pt, at) => {
-        if (word) { const id = norm(word.replace(/\u2019/g, "'")); if (!id) { p.append(word); adj = false; return ""; } const e = el("span", "pw", word); rd.el.push(e); rd.w.push(id); rd.need.push(0); rd.pt.push(null); p.append(e); adj = true; }
+      par.replace(TOKENS(), (m0, num, word, sp, pt, at) => {
+        if (num || word) { const ids = wordIds(num, word), txt = num || word; if (!ids.length) { p.append(txt); adj = false; return ""; } const e = el("span", "pw", txt); ids.forEach((id) => { rd.el.push(e); rd.w.push(id); rd.num.push(!!num); rd.need.push(0); rd.pt.push(null); }); p.append(e); adj = true; }
         else if (sp) { p.append(" "); adj = false; }
         else {
           const e = el("span", "pt", pt), k = rd.el.length - 1, nx = par[at + pt.length], glued = nx != null && /\S/.test(nx), dash = /[\u2014\u2013]/.test(pt);
@@ -537,7 +566,7 @@ th { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: u
     rd.box.scrollTop = Math.max(0, e.offsetTop - rd.box.clientHeight * 0.4);
   }
   function followPage(rd, text) {
-    const said = String(text).split(/[\s\-]+/).map(norm).filter(Boolean), pr = placeWords(rd, said, false);
+    const said = [].concat.apply([], String(text).split(/[\s\-]+/).map(saidIds)), pr = placeWords(rd, said, false);
     if (pr.length) moveMarker(rd, pr[pr.length - 1][0], false);
   }
   /* heard: [{ w, a, off, end }] for one finished phrase, times in Azure ticks (10,000 a millisecond). */
@@ -545,7 +574,7 @@ th { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: u
     const pr = placeWords(rd, heard.map((h) => h.w), true), ptr0 = rd.ptr, used = new Set(pr.map((x) => x[1]));
     for (const [k, j] of pr) {
       const h = heard[j], g = rd.g + j;
-      if (k - rd.ptr <= 12) for (let x = rd.ptr; x < k; x++) { rd.el[x].classList.add("seen", "skip"); }
+      if (k - rd.ptr <= 12) for (let x = rd.ptr; x < k; x++) { rd.el[x].classList.add("seen"); if (!rd.num[x]) rd.el[x].classList.add("skip"); }
       rd.el[k].classList.add("seen", h.a >= 80 ? "ok" : h.a >= 60 ? "mid" : "bad");
       const pv = rd.prev;
       if (pv && pv.k === k - 1 && pv.g === g - 1 && rd.need[pv.k] && isFinite(h.off) && isFinite(pv.end)) {
@@ -566,7 +595,7 @@ th { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: u
   }
   /* After a read: what was skipped, how much of what he said was on the page, and the page he stopped on, worked out from the last word he reached. */
   function pageResult(rd, pg) {
-    const skipped = []; for (let i = rd.start; i < rd.ptr; i++) if (rd.el[i].classList.contains("skip")) skipped.push(rd.el[i].textContent.toLowerCase());
+    const skipped = []; for (let i = rd.start; i < rd.ptr; i++) if (rd.el[i].classList.contains("skip") && rd.el[i] !== rd.el[i - 1]) skipped.push(rd.el[i].textContent.toLowerCase());
     const parts = pg.act || [], stop = rd.ptr - 1, find = (x) => { const i = parts.findIndex((p) => x < p.end); return i < 0 ? parts.length - 1 : i; };
     const i = find(stop), i0 = find(rd.start), pt = parts[i], a = i > 0 ? parts[i - 1].end : 0;
     let on = 0, done = false, where = "";
@@ -652,7 +681,7 @@ th { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: u
         const a = Number(w.PronunciationAssessment && w.PronunciationAssessment.AccuracyScore);
         if (!isFinite(a) || (w.PronunciationAssessment.ErrorType === "Omission")) continue;
         me.n++; me.accSum += a; me.said.push(norm(w.Word));
-        if (rd) norm(w.Word).split("-").filter(Boolean).forEach((x) => heard.push({ w: x, a, off: Number(w.Offset), end: Number(w.Offset) + Number(w.Duration) }));
+        if (rd) saidIds(w.Word).forEach((x) => heard.push({ w: x, a, off: Number(w.Offset), end: Number(w.Offset) + Number(w.Duration) }));
         else { const sp = el("span", a >= 80 ? "ok" : a >= 60 ? "mid" : "bad", w.Word + " "); live.insertBefore(sp, part); }
         if (a < 60) { me.low.push({ w: w.Word, a }); addWordStat(w.Word, a); }
       }
