@@ -533,13 +533,13 @@ th { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: u
     else if (isFinite(fb.a)) { const a = Math.round(fb.a); msg = "\u201C" + word + "\u201D scored " + a + " out of 100. " + (a < 60 ? "You said it, but the sound was not clear. Listen, then practise it." : a < 80 ? "Close. One sound in it was a little off." : "Clear."); }
     else if (e.classList.contains("ok")) msg = "\u201C" + word + "\u201D was clear. It scored 80 or more.";
     else msg = "\u201C" + word + "\u201D: " + (e.classList.contains("seen") ? "no mark on this one." : "not read yet.");
-    if (fb.again && !isPt) msg += " You went back and read this part again.";
+    if (fb.again && !isPt) msg += " You went back over this " + (Number(fb.again) > 1 ? Number(fb.again) + " times." : "once.");
     t.append(el("p", "small", msg));
     if (!isPt) { row.append(chip("Hear it", () => say(word, 0.85))); if (isFinite(fb.a) && fb.a < 80 && S.words[id]) row.append(chip("Practise it", () => practise(id))); }
     row.append(chip("Close", closeTip)); t.append(row); t.hidden = false;
   }
   function layPage(box, text, start) {
-    const rd = { box, el: [], w: [], num: [], need: [], pt: [], ptr: 0, start: 0, now: -1, seen: 0, g: 0, hit: 0, prev: null, kept: 0, due: 0, rep: [] };
+    const rd = { box, el: [], w: [], num: [], need: [], pt: [], ptr: 0, start: 0, now: -1, seen: 0, g: 0, hit: 0, prev: null, kept: 0, due: 0, rep: [], repn: [] };
     const ABBR = /^(mr|mrs|ms|dr|st|vs|jr|sr|etc|prof|no)$/;
     String(text).split(/\n+/).forEach((par) => {
       if (!par.trim()) return;
@@ -568,9 +568,9 @@ th { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: u
     const m = [], p = [];
     for (let i = rd.start; i < rd.ptr; i++) {
       const e = rd.el[i]; if (e === rd.el[i - 1]) continue; const fb = e.fb || {}, c = e.classList;
-      if (c.contains("skip")) m.push([i, "s", fb.heard || "", fb.again ? 1 : 0]);
-      else if (isFinite(fb.a) && fb.a < 80) m.push([i, fb.a < 60 ? "b" : "m", Math.round(fb.a), fb.again ? 1 : 0]);
-      else if (fb.again) m.push([i, "o", isFinite(fb.a) ? Math.round(fb.a) : 0, 1]);
+      if (c.contains("skip")) m.push([i, "s", fb.heard || "", Number(fb.again) || 0]);
+      else if (isFinite(fb.a) && fb.a < 80) m.push([i, fb.a < 60 ? "b" : "m", Math.round(fb.a), Number(fb.again) || 0]);
+      else if (fb.again) m.push([i, "o", isFinite(fb.a) ? Math.round(fb.a) : 0, Number(fb.again) || 1]);
       if (rd.pt[i] && rd.pt[i].classList.contains("miss")) p.push([i, (rd.pt[i].fb || {}).ms || 0]);
     }
     pg.rev = { from, start: rd.start, ptr: rd.ptr, key: rd.w[rd.ptr - 1], m, p };
@@ -583,7 +583,7 @@ th { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: u
     for (let i = 0; i < rv.ptr; i++) { rd.el[i].classList.add("seen"); if (i >= rv.start && !rd.num[i]) rd.el[i].classList.add("ok"); }
     rv.m.forEach((x) => { const e = rd.el[x[0]]; if (!e) return; e.classList.remove("ok"); const t = x[1];
       if (t === "s") { e.classList.add("skip"); e.fb = { heard: x[2] }; } else { e.classList.add(t === "b" ? "bad" : t === "m" ? "mid" : "ok"); e.fb = x[2] ? { a: x[2] } : {}; }
-      if (x[3]) { e.classList.add("again"); e.fb.again = true; } });
+      if (x[3]) { e.classList.add("again"); e.fb.again = x[3]; } });
     rv.p.forEach((x) => { const e = rd.pt[x[0]]; if (e) { e.classList.add("miss"); e.fb = { ms: x[1], need: rd.need[x[0]] }; } });
     const at = rd.el[Math.max(0, rv.ptr - 1)]; requestAnimationFrame(() => { live.scrollTop = Math.max(0, at.offsetTop - live.clientHeight * 0.5); });
     return true;
@@ -614,13 +614,25 @@ th { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: u
     rd.seen = k + 1; rd.now = k; const e = rd.el[k]; e.classList.add("now");
     rd.box.scrollTop = Math.max(0, e.offsetTop - rd.box.clientHeight * 0.4);
   }
+  /* Going back (his request, 2026-12-30): when the last words he said match words he has already read, the marker steps back to them instead of waiting where he was. */
+  function backSpot(rd, said, top) {
+    for (let L = Math.min(4, said.length); L >= 2; L--) {
+      const t = said.slice(-L); if (L === 2 && !t.some((w) => w.length >= 5)) break;
+      for (let q = Math.min(top - L + 1, rd.w.length - L), lo = Math.max(rd.start, top - 40); q >= lo; q--) if (t.every((w, i) => rd.w[q + i] === w)) return q + L - 1;
+    }
+    return -1;
+  }
   function followPage(rd, text) {
     const said = [].concat.apply([], String(text).split(/[\s\-]+/).map(saidIds)), pr = placeWords(rd, said, false);
-    if (pr.length) moveMarker(rd, pr[pr.length - 1][0], false);
+    const last = pr.length ? pr[pr.length - 1] : null, b = backSpot(rd, said, last ? last[0] : rd.ptr + 3);
+    if (b >= 0) moveMarker(rd, b, true); else if (last) moveMarker(rd, last[0], false);
   }
   /* heard: [{ w, a, off, end }] for one finished phrase, times in Azure ticks (10,000 a millisecond). */
   function markPage(rd, heard) {
-    const pr = placeWords(rd, heard.map((h) => h.w), true), ptr0 = rd.ptr, used = new Set(pr.map((x) => x[1]));
+    const said = heard.map((h) => h.w), m = said.length, ptr0 = rd.ptr; let pr = placeWords(rd, said, true);
+    /* A whole phrase that sits in what he has already read is a go-back, not new words further on. */
+    if (m >= 2 && ptr0 > rd.start) { const bk = lcs(rd.w, Math.max(rd.start, ptr0 - m - 30), ptr0, said); if (bk.length >= 2 && bk.length >= m * 0.8 && bk.length > pr.length && bk[bk.length - 1][0] - bk[0][0] < m + 2) pr = []; }
+    const used = new Set(pr.map((x) => x[1])), at = new Map(pr.map((x) => [x[1], x[0]]));
     let pj = -1;
     for (const [k, j] of pr) {
       const h = heard[j], g = rd.g + j, extra = heard.slice(pj + 1, j).map((q) => q.w).join(" "); pj = j;
@@ -633,12 +645,20 @@ th { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: u
       }
       rd.prev = { k, g, end: h.end }; rd.ptr = k + 1; rd.hit++;
     }
-    /* Restarts: three or more words in a row that he said but that were not new, and that match words he had just read. That is him going back over a sentence. */
+    /* Going back: words he said that were not new and that match words he had just read. One or two words must sit right behind his place; three or more may reach back a few sentences.
+       Each one is counted (rd.rep, rd.repn), gets a dotted line, and a word that was struck out is put right if he said it this time. */
     for (let j = 0; j < heard.length;) {
       if (used.has(j)) { j++; continue; }
       let e = j; while (e < heard.length && !used.has(e)) e++;
-      const run = heard.slice(j, e).map((h) => h.w), lo = Math.max(rd.start, ptr0 - 30);
-      if (run.length >= 3) for (let q = rd.ptr - run.length; q >= lo; q--) { if (run.every((w, i) => rd.w[q + i] === w)) { rd.rep.push(q + run.length - 1); for (let i = 0; i < run.length; i++) { rd.el[q + i].classList.add("again"); (rd.el[q + i].fb || (rd.el[q + i].fb = {})).again = true; } break; } }
+      const run = said.slice(j, e), L = run.length; let anc = ptr0 - 1; for (let x = j - 1; x >= 0; x--) if (at.has(x)) { anc = at.get(x); break; }
+      const need = L >= 3 ? Math.ceil(L * 0.75) : L, lo = Math.max(rd.start, anc - L + 1 - (L >= 3 ? 30 : L === 2 ? 6 : 3));
+      for (let q = Math.min(anc - L + 1, rd.w.length - L); q >= lo; q--) {
+        if (run.filter((w, i) => rd.w[q + i] === w).length < need) continue;
+        rd.rep.push(q + L - 1); rd.repn.push(L);
+        for (let i = 0; i < L; i++) { if (rd.w[q + i] !== run[i]) continue; const x = rd.el[q + i], h = heard[j + i], fb = x.fb || (x.fb = {}); x.classList.add("again"); fb.again = (Number(fb.again) || 0) + 1;
+          if (x.classList.contains("skip")) { x.classList.remove("skip"); x.classList.add(h.a >= 80 ? "ok" : h.a >= 60 ? "mid" : "bad"); fb.a = h.a; delete fb.heard; } }
+        break;
+      }
       j = e;
     }
     rd.g += heard.length;
@@ -655,7 +675,7 @@ th { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: u
       if (first) { done = f > 0.97; on = done ? last : Math.min(last, first + Math.floor(f * (last - first + 1))); where = done ? "" : last > first ? "" : f < 0.25 ? ", near the top" : f < 0.65 ? ", about halfway down" : ", near the bottom"; }
     }
     const used = parts.slice(i0, i + 1);
-    return { skipped, hit: rd.hit, heard: rd.g ? rd.hit / rd.g : 0, match: rd.hit / Math.max(1, rd.hit + skipped.length), on, done, where, next: on ? on + (done ? 1 : 0) : 0, reps: rd.rep.length, near: Array.from(new Set(rd.rep.map((q) => [rd.el[q], rd.el[q + 1]].filter(Boolean).map((e) => e.textContent.toLowerCase()).filter((w) => w.length >= 5)[0]).filter(Boolean))).slice(0, 4), sum: used.map((p) => p.sum).filter(Boolean).join(" ").slice(0, 900), take: [].concat.apply([], used.map((p) => p.take)).slice(0, 5), left: rd.w.length - rd.ptr };
+    return { skipped, hit: rd.hit, heard: rd.g ? rd.hit / rd.g : 0, match: rd.hit / Math.max(1, rd.hit + skipped.length), on, done, where, next: on ? on + (done ? 1 : 0) : 0, reps: rd.rep.length, repw: rd.repn.filter((n) => n < 3).length, near: Array.from(new Set(rd.rep.map((q) => [rd.el[q], rd.el[q + 1]].filter(Boolean).map((e) => e.textContent.toLowerCase()).filter((w) => w.length >= 5)[0]).filter(Boolean))).slice(0, 4), sum: used.map((p) => p.sum).filter(Boolean).join(" ").slice(0, 900), take: [].concat.apply([], used.map((p) => p.take)).slice(0, 5), left: rd.w.length - rd.ptr };
   }
 
   /* ---------- reading session ---------- */
@@ -799,11 +819,12 @@ th { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: u
         if (r.sum) { const blk = el("div", "block"); blk.append(el("h2", null, "What you just read"), el("p", null, r.sum)); if (r.take) { const ul = el("ul", "take"); r.take.forEach((t) => ul.append(el("li", null, t))); blk.append(ul); } sh.append(blk); }
       }
       if (low.length) { sh.append(el("p", "small", "Added to your practice list: " + low.map((x) => x.w.toLowerCase()).join(", ") + ".")); }
+      if (fits && al.reps) { const lg = al.reps - al.repw; sh.append(el("p", "small", "You went back " + (al.reps === 1 ? "once" : al.reps + " times") + (al.reps > 1 && al.repw && lg ? ": " + al.repw + " on a word or two, " + lg + " on a longer stretch" : al.repw ? " on a word or two" : " over a longer stretch") + ". Those words have a dotted line on the page. Tap one to see it.")); }
       /* What to work on: at most three tips, worst first, drawn only from what this read measured. */
       const tips = [];
       if (r.pz && r.pz[0] / r.pz[1] < 0.75) tips.push([100 - (100 * r.pz[0]) / r.pz[1], "Punctuation: you ran through " + (r.pz[1] - r.pz[0]) + " of " + r.pz[1] + " commas and full stops. Take a short breath at each comma and a full breath at each full stop."]);
       if (low.length) tips.push([low.length * 12, "Hard words: " + low.slice(0, 4).map((x) => x.w.toLowerCase()).join(", ") + ". Open the Words tab, hear each one slowly, then say it until it scores 80."]);
-      if (fits && al.reps >= 2) tips.push([al.reps * 10, "Restarts: you went back over a sentence " + al.reps + " times" + (al.near.length ? ", around " + al.near.join(", ") : "") + ". When a word trips you, say that one word twice slowly, then carry on instead of restarting the sentence."]);
+      if (fits && al.reps >= 2) tips.push([al.reps * 10, "Going back: you went back " + al.reps + " times" + (al.near.length ? ", around " + al.near.join(", ") : "") + ". When a word trips you, say that one word twice slowly, then carry on instead of restarting the sentence."]);
       if (fits && al.skipped.length >= 5 && r.said < 92) tips.push([100 - r.said, "Skipped words: " + al.skipped.length + " words on the page were not heard. Slow down a little and finish each word, small ones included."]);
       if (r.wpm < 130) tips.push([(150 - r.wpm) / 2, "Pace: " + r.wpm + " words a minute. Read a paragraph once to learn it, then again, aiming for 150."]);
       else if (r.wpm > 190) tips.push([(r.wpm - 180) / 2, "Pace: " + r.wpm + " words a minute is fast. Slow down so each word lands, aiming for 180 at most."]);
