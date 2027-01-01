@@ -456,6 +456,7 @@ th { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: u
   const TOKENS = () => /(\d+(?:,\d{3})*(?:\.\d+)?(?:st|nd|rd|th|s|['\u2019]s)?(?![A-Za-z0-9]))|([A-Za-z0-9'\u2019]+)|(\s+)|([^A-Za-z0-9'\u2019\s]+)/g;
   const wordIds = (num, word) => { if (num) return numWords(num); const id = norm(word.replace(/\u2019/g, "'")).replace(/^'+|'+$/g, ""); return id ? [id] : []; };
   const saidIds = (w) => /\d/.test(w) ? numWords(w) : norm(w).split("-").map((x) => x.replace(/^'+|'+$/g, "")).filter(Boolean);
+  const idsOf = (text) => { const out = []; String(text).replace(TOKENS(), (m0, num, word) => { if (num || word) wordIds(num, word).forEach((id) => out.push(id)); return ""; }); return out; };
   const countWords = (text) => { let n = 0; String(text).replace(TOKENS(), (m0, num, word) => { if (num || word) n += wordIds(num, word).length; return ""; }); return n; };
   page = buildPage((S.shots && S.shots[S.book]) || null);
   /* Photos go into a queue and are read one after another in the background, so he can keep snapping (or choose a whole batch from his photo library) without waiting. */
@@ -603,7 +604,7 @@ th { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: u
     const near = lcs(rd.w, rd.ptr, Math.min(n, rd.ptr + m + 8), said);
     if (!final) return near.length >= Math.max(2, m * 0.5) ? near : [];
     if (near.length >= m * 0.5) return near;
-    if (m >= 8) for (let a = rd.ptr + Math.ceil(m / 2); a < n; a += Math.ceil(m / 2)) { const t = lcs(rd.w, a, Math.min(n, a + m + 8), said); if (t.length >= m * 0.8) return t; }
+    if (m >= 8) for (let a = rd.ptr + Math.ceil(m / 2); a < n; a += Math.ceil(m / 2)) { const t = lcs(rd.w, a, Math.min(n, a + m + 8), said); if (t.length >= m * 0.8) { while (t.length > 2 && t[1][0] - t[0][0] > 3) t.shift(); const t2 = lcs(rd.w, t[0][0], Math.min(n, t[0][0] + m + 8), said); return t2.length >= t.length ? t2 : t; } }
     return near.length >= Math.max(2, m * 0.34) ? near : [];
   }
   function moveMarker(rd, k, force) {
@@ -654,6 +655,7 @@ th { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: u
     let pj = -1;
     for (const [k, j] of pr) {
       const h = heard[j], g = rd.g + j, extra = heard.slice(pj + 1, j).map((q) => q.w).join(" "); pj = j;
+      if (k - rd.ptr > 12 && !rd.hit) rd.start = k;
       if (k - rd.ptr <= 12) for (let x = rd.ptr; x < k; x++) { rd.el[x].classList.add("seen"); if (!rd.num[x]) { rd.el[x].classList.add("skip"); if (!rd.el[x].fb) rd.el[x].fb = { heard: extra }; } }
       rd.el[k].classList.add("seen", h.a >= 80 ? "ok" : h.a >= 60 ? "mid" : "bad");
       rd.el[k].fb = { a: Math.min(h.a, rd.el[k].fb && isFinite(rd.el[k].fb.a) ? rd.el[k].fb.a : 100) };
@@ -767,7 +769,34 @@ th { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: u
     sess = { t: Date.now(), rec, stream, ac, n: 0, accSum: 0, flu: 0, pro: 0, proN: 0, pron: 0, dur: 0, low: [], ref, said: [], page: ref ? page : null };
     if (stream && ac) { try { const an = ac.createAnalyser(); an.fftSize = 256; an.smoothingTimeConstant = 0.75; ac.createMediaStreamSource(stream).connect(an); if (ac.state === "suspended") ac.resume(); vizLoop(an); } catch (e) {} }
     const live = $("live"); live.replaceChildren(); live.hidden = false; live.scrollTop = 0;
-    const rd = ref ? layPage(live, ref, page.resume || 0) : null; live.classList.toggle("page", !!rd); sess.rd = rd;
+    let rd = ref ? layPage(live, ref, page.resume || 0) : null; live.classList.toggle("page", !!rd); sess.rd = rd;
+    /* Find his place from his voice (his request, 2026-12-31: "know exactly where I am by reading"). When what he says does not fit where the marker waits,
+       his last words are looked up in every saved page of the book. Further on in the loaded pages the marker jumps there; on an earlier page the read restarts from that page. */
+    const stray = [], ids = [], book = page && page.parts && page.parts.length ? page : null;
+    const relocate = (heard) => {
+      if (!book) return false;
+      heard.forEach((h) => stray.push(h)); if (stray.length > 14) stray.splice(0, stray.length - 14);
+      if (stray.length < 8) return false;
+      const run = stray.map((h) => h.w), L = run.length, need = Math.ceil(L * 0.8); let best = null, bs = 0, bi = -1;
+      book.parts.forEach((p, i) => { const w = ids[i] || (ids[i] = idsOf(p.text));
+        for (let q = 0; q < w.length; q++) { if (w[q] !== run[0] && w[q] !== run[1]) continue; const t = lcs(w, q, Math.min(w.length, q + L + 2), run); if (t.length < need) continue; const sc = t.length * 100 - Math.abs(i - book.done); if (sc > bs) { bs = sc; best = t; bi = i; } } });
+      if (!best) return false;
+      const a = best[0][0];
+      if (rd && bi >= book.done) {
+        let g = a; for (let x = book.done; x < bi; x++) g += (ids[x] || (ids[x] = idsOf(book.parts[x].text))).length;
+        if (g >= rd.start && g <= rd.ptr + 12) return false;
+        if (g > rd.ptr) {
+          if (!rd.hit) rd.start = g; for (let i = rd.seen; i < g; i++) rd.el[i].classList.add("seen"); rd.seen = Math.max(rd.seen, g);
+          rd.ptr = g; rd.back = -1; rd.prev = null; const all = stray.splice(0); rd.g -= all.length - heard.length; markPage(rd, all);
+          const pn = book.parts[bi].first; toast(pn ? "Found you on page " + pn + "." : "Found your place."); return true;
+        }
+      }
+      if (rd && rd.hit >= 10) return false;
+      book.done = bi; book.resume = 0; delete book.rev; buildPage(book); page = book; me.page = book;
+      live.replaceChildren(); live.hidden = false; rd = layPage(live, book.text, a); live.classList.add("page"); me.rd = rd; me.ref = book.text;
+      if (rd) markPage(rd, stray.splice(0));
+      const pn = book.parts[bi].first; toast(pn ? "Found you on page " + pn + "." : "Found your place."); return true;
+    };
     const part = el("span", "part"); if (!rd) live.append(part);
     rec.recognizing = (s, e) => { if (rd) { followPage(rd, e.result.text); return; } part.textContent = " " + e.result.text; live.scrollTop = live.scrollHeight; };
     const me = sess;
@@ -779,8 +808,8 @@ th { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: u
         const a = Number(w.PronunciationAssessment && w.PronunciationAssessment.AccuracyScore);
         if (!isFinite(a) || (w.PronunciationAssessment.ErrorType === "Omission")) continue;
         me.n++; me.accSum += a; me.said.push(norm(w.Word));
-        if (rd) saidIds(w.Word).forEach((x) => heard.push({ w: x, a, off: Number(w.Offset), end: Number(w.Offset) + Number(w.Duration) }));
-        else { const sp = el("span", a >= 80 ? "ok" : a >= 60 ? "mid" : "bad", w.Word + " "); live.insertBefore(sp, part); }
+        if (rd || book) saidIds(w.Word).forEach((x) => heard.push({ w: x, a, off: Number(w.Offset), end: Number(w.Offset) + Number(w.Duration) }));
+        if (!rd) { const sp = el("span", a >= 80 ? "ok" : a >= 60 ? "mid" : "bad", w.Word + " "); live.insertBefore(sp, part); }
         if (a < 60) { me.low.push({ w: w.Word, a }); addWordStat(w.Word, a); }
       }
       const k = r.words.length;
@@ -789,7 +818,8 @@ th { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: u
       me.dur += r.dur;
       /* Pace runs on the phone's clock, from his first word to his last. Azure's own time stamps restart when a long read reconnects, which gave 1042 words a minute on a 37 minute read (2026-12-28). */
       if (me.first == null) me.first = Date.now() - r.dur / 10000; me.end = Date.now();
-      if (rd) markPage(rd, heard); else live.scrollTop = live.scrollHeight;
+      if (rd) { const weak = heard.length > 0 && placeWords(rd, heard.map((h) => h.w), true).length < heard.length * 0.5; if (!weak) stray.length = 0; if (!(weak && relocate(heard))) { const p0 = rd.ptr; markPage(rd, heard); if (rd.ptr - p0 > heard.length + 12 && me.page) { const pt = (me.page.act || []).find((p) => rd.ptr - 1 < p.end); if (pt && pt.first) toast("Found you on page " + pt.first + "."); } } }
+      else if (!relocate(heard)) live.scrollTop = live.scrollHeight;
     };
     const failed = (m) => { stop(true); toast(m); };
     rec.canceled = (s, e) => { if (sess && e.errorDetails) failed(cancelMessage(e)); };
