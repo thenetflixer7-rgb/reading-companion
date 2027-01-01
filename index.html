@@ -539,7 +539,7 @@ th { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: u
     row.append(chip("Close", closeTip)); t.append(row); t.hidden = false;
   }
   function layPage(box, text, start) {
-    const rd = { box, el: [], w: [], num: [], need: [], pt: [], ptr: 0, start: 0, now: -1, seen: 0, g: 0, hit: 0, prev: null, kept: 0, due: 0, rep: [], repn: [] };
+    const rd = { box, el: [], w: [], num: [], need: [], pt: [], ptr: 0, start: 0, now: -1, seen: 0, g: 0, hit: 0, prev: null, kept: 0, due: 0, rep: [], repn: [], back: -1 };
     const ABBR = /^(mr|mrs|ms|dr|st|vs|jr|sr|etc|prof|no)$/;
     String(text).split(/\n+/).forEach((par) => {
       if (!par.trim()) return;
@@ -618,12 +618,28 @@ th { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: u
   function backSpot(rd, said, top) {
     for (let L = Math.min(4, said.length); L >= 2; L--) {
       const t = said.slice(-L); if (L === 2 && !t.some((w) => w.length >= 5)) break;
-      for (let q = Math.min(top - L + 1, rd.w.length - L), lo = Math.max(rd.start, top - 40); q >= lo; q--) if (t.every((w, i) => rd.w[q + i] === w)) return q + L - 1;
+      let best = -1;
+      for (let q = Math.min(top - L + 1, rd.w.length - L), lo = Math.max(rd.start, top - (L >= 3 ? 150 : 40)); q >= lo; q--) if (t.every((w, i) => rd.w[q + i] === w)) {
+        const e = q + L - 1; if (rd.back < 0) return e;
+        if (best < 0 || Math.abs(e - rd.now - 1) < Math.abs(best - rd.now - 1)) best = e;
+      }
+      if (best >= 0) return best;
     }
     return -1;
   }
+  /* The stretch of text already read (from lo up to, not including, hi) that a run of heard words fits best: most words in order, then nearest to ref. A dropped or extra word does not break it. */
+  function backFit(rd, run, lo, hi, need, ref) {
+    const L = run.length; let best = null, bs = -1;
+    for (let q = Math.max(rd.start, lo); q < hi; q++) {
+      if (rd.w[q] !== run[0] && rd.w[q] !== run[1]) continue;
+      const t = lcs(rd.w, q, Math.min(hi, q + L + 2), run); if (t.length < need) continue;
+      const sc = t.length * 1000 - Math.abs(t[0][0] - ref); if (sc > bs) { bs = sc; best = t; }
+    }
+    return best;
+  }
   function followPage(rd, text) {
-    const said = [].concat.apply([], String(text).split(/[\s\-]+/).map(saidIds)), pr = placeWords(rd, said, false);
+    const said = [].concat.apply([], String(text).split(/[\s\-]+/).map(saidIds)), tail = said.slice(-6); let pr = placeWords(rd, said, false);
+    if (!pr.length && said.length > 6) { const t = lcs(rd.w, rd.ptr, Math.min(rd.w.length, rd.ptr + 12), tail); if (t.length >= 4) pr = t; }
     const last = pr.length ? pr[pr.length - 1] : null, b = backSpot(rd, said, last ? last[0] : rd.ptr + 3);
     if (b >= 0) moveMarker(rd, b, true); else if (last) moveMarker(rd, last[0], false);
   }
@@ -631,7 +647,9 @@ th { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: u
   function markPage(rd, heard) {
     const said = heard.map((h) => h.w), m = said.length, ptr0 = rd.ptr; let pr = placeWords(rd, said, true);
     /* A whole phrase that sits in what he has already read is a go-back, not new words further on. */
-    if (m >= 2 && ptr0 > rd.start) { const bk = lcs(rd.w, Math.max(rd.start, ptr0 - m - 30), ptr0, said); if (bk.length >= 2 && bk.length >= m * 0.8 && bk.length > pr.length && bk[bk.length - 1][0] - bk[0][0] < m + 2) pr = []; }
+    const ref0 = rd.back >= 0 ? rd.back + 1 : ptr0 - m;
+    if (m >= 2 && ptr0 > rd.start) { const bk = backFit(rd, said, ptr0 - m - (m < 4 ? 30 : 150), ptr0, Math.max(2, Math.ceil(m * 0.8)), ref0); if (bk && bk.length > pr.length) pr = []; }
+    let backEnd = -1;
     const used = new Set(pr.map((x) => x[1])), at = new Map(pr.map((x) => [x[1], x[0]]));
     let pj = -1;
     for (const [k, j] of pr) {
@@ -652,7 +670,15 @@ th { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: u
       let e = j; while (e < heard.length && !used.has(e)) e++;
       const run = said.slice(j, e), L = run.length; let anc = ptr0 - 1; for (let x = j - 1; x >= 0; x--) if (at.has(x)) { anc = at.get(x); break; }
       const need = L >= 3 ? Math.ceil(L * 0.75) : L, lo = Math.max(rd.start, anc - L + 1 - (L >= 3 ? 30 : L === 2 ? 6 : 3));
-      for (let q = Math.min(anc - L + 1, rd.w.length - L); q >= lo; q--) {
+      const fit = L >= 3 ? backFit(rd, run, anc - L - 150, anc + 1, need, j === 0 ? ref0 : anc - L + 1) : null;
+      if (fit) {
+        const a0 = fit[0][0], e0 = fit[fit.length - 1][0];
+        if (j === 0 && rd.back >= 0 && rd.rep.length && Math.abs(a0 - rd.back - 1) <= 4) { rd.rep[rd.rep.length - 1] = e0; rd.repn[rd.repn.length - 1] += L; } else { rd.rep.push(e0); rd.repn.push(L); }
+        if (e === heard.length) backEnd = e0;
+        for (const [k, i] of fit) { const x = rd.el[k], h = heard[j + i], fb = x.fb || (x.fb = {}); x.classList.add("again"); fb.again = (Number(fb.again) || 0) + 1;
+          if (x.classList.contains("skip")) { x.classList.remove("skip"); x.classList.add(h.a >= 80 ? "ok" : h.a >= 60 ? "mid" : "bad"); fb.a = h.a; delete fb.heard; } }
+      }
+      else if (L < 3) for (let q = Math.min(anc - L + 1, rd.w.length - L); q >= lo; q--) {
         if (run.filter((w, i) => rd.w[q + i] === w).length < need) continue;
         rd.rep.push(q + L - 1); rd.repn.push(L);
         for (let i = 0; i < L; i++) { if (rd.w[q + i] !== run[i]) continue; const x = rd.el[q + i], h = heard[j + i], fb = x.fb || (x.fb = {}); x.classList.add("again"); fb.again = (Number(fb.again) || 0) + 1;
@@ -662,7 +688,8 @@ th { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: u
       j = e;
     }
     rd.g += heard.length;
-    if (rd.ptr > rd.start) moveMarker(rd, rd.ptr - 1, true);
+    rd.back = rd.ptr === ptr0 && backEnd >= 0 && backEnd < rd.ptr - 1 ? backEnd : -1;
+    if (rd.back >= 0) moveMarker(rd, rd.back, true); else if (rd.ptr > rd.start) moveMarker(rd, rd.ptr - 1, true);
   }
   /* After a read: what was skipped, how much of what he said was on the page, and the page he stopped on, worked out from the last word he reached. */
   function pageResult(rd, pg) {
