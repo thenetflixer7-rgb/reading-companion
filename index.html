@@ -196,6 +196,13 @@ label.f { display: flex; flex-direction: column; gap: 6px; font-size: 14px; colo
 .bar div { width: 100%; border-radius: 6px 6px 2px 2px; background: var(--line); min-height: 3px; }
 .bar.now div { background: var(--accent); } .bar.now span { color: var(--ink); font-weight: 600; }
 .block { display: flex; flex-direction: column; gap: 12px; }
+.habit { background: var(--surface); border: 1px solid var(--line); border-radius: 18px; padding: 16px 16px 14px; display: flex; flex-direction: column; gap: 10px; }
+.habit header { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.habit h3 { margin: 0; font-family: var(--font-display); font-size: 17px; }
+.habit .tag { font-size: 12px; font-weight: 600; padding: 3px 10px; border-radius: 12px; background: var(--soft); color: var(--muted); white-space: nowrap; }
+.habit .tag.up { color: var(--good); } .habit .tag.down { color: var(--warn); }
+.habit .big { display: flex; align-items: baseline; gap: 8px; } .habit .big b { font-family: var(--font-display); font-size: 36px; line-height: 1; font-variant-numeric: tabular-nums; } .habit .big span { color: var(--muted); font-size: 13px; }
+.habit .bars { height: 76px; position: relative; } .habit .bars i { position: absolute; left: 0; right: 0; border-top: 1.5px dashed var(--muted); opacity: .55; pointer-events: none; }
 .tablewrap { overflow-x: auto; }
 table { border-collapse: collapse; width: 100%; font-size: 14px; font-variant-numeric: tabular-nums; }
 th, td { text-align: right; padding: 9px 6px; border-bottom: 1px solid var(--line); white-space: nowrap; }
@@ -843,6 +850,7 @@ th { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: u
     const r = { t: s.t, seconds, book: S.book, words: s.n, acc: Math.round(s.accSum / s.n), flu: Math.round(s.flu / s.n), pron: Math.round(s.pron / s.n),
       pro: s.proN ? Math.round(s.pro / s.proN) : null, wpm: Math.round(s.n / (seconds / 60)) };
     if (s.end - s.first > 5000) { const w = Math.round(s.n / ((s.end - s.first) / 60000)); if (w <= 400) r.wpm = w; }
+    r.lowN = new Set(s.low.map((x) => norm(x.w))).size;
     const seen = new Set(), low = s.low.sort((a, b) => a.a - b.a).filter((x) => { const k = norm(x.w); if (k.length < 4 || seen.has(k)) return false; seen.add(k); return true; }).slice(0, 6);
     const pg = s.page, al = s.rd && pg ? pageResult(s.rd, pg) : null, fits = !!al && al.hit >= 10 && al.heard >= 0.5;
     if (pg) { if (fits && al.sum) r.sum = al.sum; if (fits && al.take.length) r.take = al.take; if (fits) { r.skip = al.skipped.length; r.said = Math.round(al.match * 100); } if (s.rd && s.rd.due >= 3) r.pz = [s.rd.kept, s.rd.due]; if (fits) r.rep = al.reps; }
@@ -1304,6 +1312,25 @@ th { font-size: 11px; font-weight: 600; letter-spacing: .06em; text-transform: u
     if (S.sessions.length > 1) { const j = el("div", "journey"); j.append(String(gF), el("i", null, "\u2192"), String(gL), el("small", null, "Overall grade, from your benchmark to your latest read.")); box.append(j); }
     tiles.append(tile("Grade", gL, S.sessions.length > 1 ? (d >= 0 ? "+" : "−") + Math.abs(d) + " since your benchmark" : "your benchmark"), tile("Minutes this week", mins(S.sessions.filter((s) => s.t >= wk)), "read aloud"), tile("Streak", streak(), "days in a row"));
     box.append(tiles);
+    /* His three habits, as pictures (his request, 2026-12-31): going back, pauses skipped, hard words. Each is a rate, so a long read and a short one compare fairly. Lower is better in all three. */
+    const hb = el("div", "block"); hb.append(el("h2", null, "Your three habits"), el("p", "muted small", "Lower is better in all three. The dashed line is your first measured read."));
+    const habit = (name, unit, get, dp, none) => {
+      const pts = S.sessions.map(get).filter((v) => v != null && isFinite(v)).slice(-10), c = el("div", "habit"), hd = el("header"); hd.append(el("h3", null, name)); c.append(hd);
+      if (!pts.length) { c.append(el("p", "muted small", none)); return c; }
+      const f0 = pts[0], v = pts[pts.length - 1], fmt = (x) => x.toFixed(dp), big = el("div", "big"), mx = Math.max.apply(null, pts.concat(0.0001));
+      const t = pts.length < 2 ? ["your benchmark", ""] : v < f0 * 0.9 - 0.05 ? ["better than your first", "up"] : v > f0 * 1.1 + 0.05 ? ["more than your first", "down"] : ["same as your first", ""];
+      hd.append(el("span", "tag " + t[1], t[0])); big.append(el("b", null, fmt(v)), el("span", null, unit)); c.append(big);
+      const bars = el("div", "bars");
+      pts.forEach((p, i) => { const b = el("div", "bar" + (i === pts.length - 1 ? " now" : "")); b.append(el("span", null, fmt(p))); const x = el("div"); x.style.height = Math.max(3, p / mx * 78) + "%"; b.append(x); bars.append(b); });
+      if (pts.length > 1) { const ln = el("i"); ln.style.bottom = Math.max(3, f0 / mx * 78) + "%"; bars.append(ln); }
+      c.append(bars, el("p", "muted small", pts.length > 1 ? "First: " + fmt(f0) + ". Latest: " + fmt(v) + ". Last " + pts.length + " reads, oldest on the left." : "This is your starting point. The next read draws the second bar."));
+      return c;
+    };
+    hb.append(
+      habit("Going back", "times per 100 words", (r) => r.rep != null && r.words ? r.rep / r.words * 100 : null, 1, "Appears after your next read with a page photo."),
+      habit("Pauses skipped", "% of commas and full stops", (r) => r.pz && r.pz[1] ? (r.pz[1] - r.pz[0]) / r.pz[1] * 100 : null, 0, "Appears after your next read with a page photo."),
+      habit("Hard words", "per 100 words, scored under 60", (r) => r.lowN != null && r.words ? r.lowN / r.words * 100 : null, 1, "Appears after your next read."));
+    box.append(hb);
     const recent = S.sessions.slice(-10), blk = el("div", "block"); blk.append(el("h2", null, "Overall grade, read by read"));
     const bars = el("div", "bars");
     recent.forEach((s, i) => { const b = el("div", "bar" + (i === recent.length - 1 ? " now" : "")); const sg = grade(s).g; b.append(el("span", null, String(sg))); const x = el("div"); x.style.height = Math.max(3, sg) + "%"; b.append(x); bars.append(b); });
